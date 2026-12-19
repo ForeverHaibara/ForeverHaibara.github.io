@@ -323,7 +323,8 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           const activate=()=>g?onGroup(id):onPost(post);
           const below=r<16||!!topic;
           const textSize=below?clamp(11/z,6,14):clamp(r*1.7/label.length,8,14);
-          const score=near&&r>=24&&edges[i-1]?.[2];
+          const score=near&&i>0?edges[i-1]?.[2]:undefined;
+          const scoreSize=clamp(r*(topic?.32:.42),5,10.5);
           const tip=g?model.groupName(id)+' · '+g.members.length+' 帖':(topic?topic.name:model.catalog[post][2])+
             (data&&tone!=='base'?' · '+display(tone,reading(data,tone)):'');
           const neighbor=adjacent.has(id);
@@ -362,10 +363,10 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
               {world&&hot&&<circle r={r+7} stroke={rimColor} strokeOpacity=".36" fill="none" strokeWidth="1"/>}
               {!world&&(selected||hot||secondary===id||center)&&<circle r={r+4} stroke={selected?'#ea9d27':center?'#328fcb':'#18a89b'} fill="none" strokeWidth={selected?3:1.7}/>}
             </g>
-            {!world&&depth>=0&&(near||!below)&&<text textAnchor="middle" y={below?r+textSize+2:score?-1:textSize*.34}
+            {!world&&depth>=0&&(near||!below)&&<text textAnchor="middle" y={below?r+textSize+2:score!==undefined?-r*.14:textSize*.34}
               fontSize={textSize} fontWeight={center||hot?800:600} fill={center&&!below?'white':'var(--ink)'}
               stroke={below?'var(--at-field)':'none'} strokeWidth={below?textSize*.3:0} paintOrder="stroke">{label}</text>}
-            {!!score&&depth>=0&&<text y={14} fontSize={10.5} textAnchor="middle" fill="var(--muted)">{(score/1000).toFixed(2)}</text>}
+            {score!==undefined&&depth>=0&&<text y={below?scoreSize*.35:r*.45} fontSize={scoreSize} textAnchor="middle" fill="var(--muted)">{(score/1000).toFixed(2)}</text>}
             {value&&r>=16&&<circle cx={r*.73} cy={-r*.73} r={5} fill={color} fillOpacity={value.opacity} stroke="var(--at-surface)"/>}
           </g>;
         })}
