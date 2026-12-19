@@ -184,7 +184,7 @@ function Explorer({model:m}:{model:Model}) {
       if(hubs)for(const t of m.layers.topics){
         if(!t.links.length)continue;
         const i=ids.push(-1-t.id)-1;
-        for(const [j] of t.links)edges.push([i,j,1]);
+        for(const [j,strength] of t.links)edges.push([i,j,strength]);
       }
       return {ids,edges};
     }

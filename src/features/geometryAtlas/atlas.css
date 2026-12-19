@@ -42,7 +42,7 @@
 .at-tools button {padding:6px 10px}
 .at-tools label {font-size:13px;white-space:nowrap}
 .at-tools input {accent-color:#097b91;vertical-align:middle}
-.at-map {flex:1;min-height:0;position:relative;background:radial-gradient(#b9d2e788 .8px, transparent 1px) 0 0/19px 19px,linear-gradient(155deg,#f9fdff,#eff7fc)}
+.at-map {flex:1;min-height:0;position:relative}
 .at-map svg {display:block;width:100%;height:100%;touch-action:none;user-select:none;cursor:grab}
 .at-map svg:active {cursor:grabbing}
 .at-map svg:focus {outline:none}
@@ -180,8 +180,7 @@ body:has(.at-wide) {overflow:hidden}
 .at-wide.at-dark {border-radius:0}
 .at-dark :is(.at-shell,.at-tools,.at-results,.at-zoom,button,select,input) {background:var(--at-surface);border-color:var(--line)}
 .at-dark :is(.at-left,.at-missing,.at-compare) {background:var(--at-field)}
-.at-dark .at-map {background:radial-gradient(#37577c66 .8px,transparent 1px) 0 0/19px 19px,radial-gradient(ellipse at 48% 42%,#132f49,#071626)}
-.at-dark .at-node {filter:brightness(1.25)}
+.at-dark .at-map:not(.at-world) .at-node {filter:brightness(1.25)}
 .at-dark .at-kicker,.at-dark summary,.at-dark .at-summary b {color:#8ae2ed}
 .at-dark .at-tags span {background:#153d47;color:#89eadc}
 .at-dark button[aria-pressed=true],.at-dark button:hover,.at-dark select:hover {background:#1a4158;border-color:#267084;color:#a4eeff}
@@ -250,4 +249,45 @@ body:has(.at-wide) {overflow:hidden}
   .at-jump {display:none}
   .at-sheet-open .at-jump {display:flex;top:22px;margin:0 0 8px;padding:3px 0}
   .at-side .at-handle {z-index:3}
+}
+
+.at-map {
+  --at-water:#378eb6; --at-link:#078c88; --at-edge:#769aba;
+  --at-mist:.64; --at-topic-text:#995210;
+  --at-zone-0:#086fc1; --at-zone-1:#008476; --at-zone-2:#7547be; --at-zone-3:#c05628;
+  --at-zone-4:#415cc5; --at-zone-5:#b63370; --at-zone-6:#427f38; --at-isolated:#678398;
+  --at-selection:#d4871c; --at-caption:#355670; --at-topic:#bf6d14;
+  background:radial-gradient(ellipse at 46% 40%,#ffffff,#f2f8fc 74%,#eaf3fa);
+}
+.at-dark .at-map {
+  --at-water:#75bcdf; --at-mist:.86; --at-edge:#92b8d9;
+  --at-topic:#e49a4c; --at-topic-text:#ffbd7a;
+  --at-zone-0:#50b0fa; --at-zone-1:#27c7ac; --at-zone-2:#b397ff; --at-zone-3:#f5a074;
+  --at-zone-4:#799bff; --at-zone-5:#ee7eab; --at-zone-6:#8bcb83; --at-isolated:#8ba7bd;
+  --at-selection:#ffcf74; --at-caption:#c1d6eb; --at-link:#62e6d3;
+  background:radial-gradient(ellipse at 46% 40%,#132e46,#0a1c30 75%,#071829);
+}
+.at-map::before {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(var(--at-edge) .7px,transparent 1px) center/21px 21px;
+  opacity:.21; mask-image:radial-gradient(ellipse,#0005,#000 85%);
+}
+.at-map .at-node {
+  --at-glint:color-mix(in srgb,currentColor 37%,white);
+  --at-tint:color-mix(in srgb,currentColor 72%,#70deed);
+}
+.at-dark .at-node {
+  --at-glint:color-mix(in srgb,currentColor 23%,white);
+  --at-tint:color-mix(in srgb,currentColor 62%,#d3ebff);
+}
+.at-map .at-node:focus-visible {outline:none}
+.at-map .at-node:focus-visible>circle:first-child {stroke:var(--accent);stroke-dasharray:2 3}
+.at-map svg .at-world-label {font-family:'Microsoft YaHei UI',sans-serif}
+.at-map .at-drift {
+  position:absolute;left:10px;bottom:10px;width:30px;height:30px;
+  padding:0;display:grid;place-items:center;background:var(--at-surface);border:1px solid var(--line);
+  color:var(--muted);border-radius:50%;font-size:12px;font-weight:700;opacity:.82;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .at-world.at-tracing :is(.at-node,.at-world-label,.at-edge) {transition:opacity .17s ease}
 }

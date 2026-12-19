@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { display, ink, reading, tones, type Tone } from './layers.ts';
 import type { Edge, Kind, Model, Point } from './data.ts';
+import { arc, fade, grid, projection, sphereLayout } from './projection.ts';
+import { captions } from './labels.ts';
+import { worldLayout } from './worldLayout.ts';
+import { useMapDrift, useReducedMotion } from './useMapDrift.ts';
 
-const colors = ['#1279bc','#098879','#7958bb','#c56531','#4270c2','#b44379','#458345'];
+const regionColor=(region:number)=>region<0?'var(--at-isolated)':`var(--at-zone-${region})`;
 type Camera = { x:number; y:number; z:number };
 const origin = {x:0,y:0,z:1};
 const clamp = (v:number,a:number,b:number) => Math.min(b,Math.max(a,v));
@@ -15,23 +19,12 @@ interface Props {
 }
 
 function position(model:Model, kind:Kind, ids:number[], group:number, w:number,h:number) {
-  const world = kind === 'world', near = kind === 'near';
-  const compressed = Math.min(1, Math.sqrt(w*h/520000));
+  if(kind==='world')return worldLayout(model,ids,w,h);
+  const near = kind === 'near';
+  const compressed = Math.min(1.25,Math.sqrt(w*h/520000));
   const points = ids.map((id,i) => {
     let x:number, y:number, r:number;
-    if (world) {
-      const host=id<0 ? model.topics.get(-id-1)!.links[0][0] : id;
-      const g = model.groups[host];
-      const zone = g.region, angle = (zone-1)*Math.PI/3 - 0.8;
-      const ring = zone < 0 ? 0.86 : zone === 0 ? 0 : 0.6;
-      const a = zone < 0 ? i*2.4 : angle;
-      x = (ring*Math.cos(a)+g.point[0]*0.35)*w*0.47;
-      y = (ring*Math.sin(a)+g.point[1]*0.38)*h*0.47;
-      r = Math.max(3,(2.6+Math.sqrt(g.members.length)*1.91)*compressed);
-      if(id<0) {
-        x+=Math.cos(id*2.4)*(r+17);y+=Math.sin(id*2.4)*(r+17);r=6*compressed+1;
-      }
-    } else if (near) {
+    if (near) {
       const t = (i-1)*2.4-1.7, d = i ? (ids.length>9 && i<=Math.floor(ids.length*.35) ? 0.22 : 0.38) : 0;
       x = Math.cos(t)*d*w; y = Math.sin(t)*d*h;
       r = clamp(Math.sqrt(w*h/ids.length)*0.15,16,32) + (i===0 ? 7 : 0);
@@ -53,7 +46,7 @@ function position(model:Model, kind:Kind, ids:number[], group:number, w:number,h
       const p=points[i];
       for (let j=0;j<i;j++) {
         const q=points[j], dx=p.x-q.x || 0.01, dy=p.y-q.y || 0.01;
-        const min=p.r+q.r+(world?8*compressed:near?12:Math.min(24,24*compressed));
+        const min=p.r+q.r+(near?12:Math.min(24,24*compressed));
         if (Math.abs(dx)>min || Math.abs(dy)>min) continue;
         const d=Math.hypot(dx,dy);
         if(d>=min) continue;
@@ -61,7 +54,9 @@ function position(model:Model, kind:Kind, ids:number[], group:number, w:number,h
         p.x+=dx*k; p.y+=dy*k;
         if(!fixed) { q.x-=dx*k; q.y-=dy*k; }
       }
-      const a=w/2-p.r-12, b=h/2-p.r-(world || !near ? 23:12);
+    }
+    for(const p of points){
+      const a=w/2-p.r-12, b=h/2-p.r-(near?12:20);
       p.x=clamp(p.x,-a,a); p.y=clamp(p.y,-b,b);
     }
   }
@@ -69,27 +64,56 @@ function position(model:Model, kind:Kind, ids:number[], group:number, w:number,h
 }
 
 function clouds(m:Model,t:Tone) {
-  return m.groups.map(g=>{
+  return m.groups.map((g,id)=>{
     const paths=new Map<string,string>();
+    const count=g.members.length;
     g.members.forEach((n,i)=>{
-      const a=i*2.39996, d=Math.sqrt((i+.18)/g.members.length)*.92;
-      const {color,opacity}=ink(t,m.layers.readings[n]);
-      const key=t==='base'?'currentColor:1':color+':'+opacity;
-      const segment='M'+(d*Math.cos(a)).toFixed(3)+' '+(d*Math.sin(a)).toFixed(3)+'h.001';
+      const a=i*2.39996+id+.09*Math.sin(n);
+      const d=Math.sqrt((i+.12)/count)*(.91+.115*Math.cos(29*i+id));
+      const x=d*Math.cos(a),y=d*Math.sin(a);
+      // One dot per post. Catch light on the upper left and vary the grain.
+      const variant=(i+id)%5;
+      let key=variant===0?'var(--at-glint):.94:1.07':
+        variant===1||x+y<-.75?'var(--at-tint):.91:1.29':
+        variant===2?'currentColor:.64:1.06':'currentColor:1:1.54';
+      if(t!=='base'){
+        const {color,opacity}=ink(t,m.layers.readings[n]);
+        key=color+':'+opacity+':1.53';
+      }
+      const segment='M'+x.toFixed(3)+' '+y.toFixed(3)+'h.001';
       paths.set(key,(paths.get(key)??'')+segment);
     });
     return [...paths].map(([key,path])=>{
-      const [color,alpha]=key.split(':');
+      const [color,alpha,width]=key.split(':');
       return <path key={key} d={path} stroke={color} opacity={Number(alpha)}
-        strokeLinecap="round" strokeWidth={1.53/Math.sqrt(g.members.length)}/>;
+        strokeLinecap="round" strokeWidth={Number(width)/Math.sqrt(count)}/>;
     });
   });
 }
 
-function onSphere(x:number,y:number,w:number,h:number) {
-  const u=x*2/w,v=y*2/h;
-  const theta=Math.atan2(v,u), phi=Math.min(.965,Math.hypot(u,v))*Math.PI;
-  return {u:Math.cos(theta)*Math.sin(phi),v:Math.sin(theta)*Math.sin(phi),q:Math.cos(phi)};
+function Lighting(){
+  return <>
+    {Array.from({length:8},(_,i)=>i-1).map(region=>
+      <radialGradient key={region} id={'at-haze'+region}>
+        <stop stopColor={regionColor(region)} stopOpacity=".52"/>
+        <stop offset=".42" stopColor={regionColor(region)} stopOpacity=".2"/>
+        <stop offset="1" stopColor={regionColor(region)} stopOpacity="0"/>
+      </radialGradient>)}
+    <radialGradient id="at-flare">
+      <stop stopColor="var(--at-link)" stopOpacity=".52"/>
+      <stop offset=".42" stopColor="var(--at-link)" stopOpacity=".25"/>
+      <stop offset="1" stopColor="var(--at-link)" stopOpacity="0"/>
+    </radialGradient>
+    <radialGradient id="at-sheen" cx=".32" cy=".18" r=".83">
+      <stop stopColor="white" stopOpacity=".45"/>
+      <stop offset=".54" stopColor="white" stopOpacity="0"/>
+      <stop offset="1" stopColor="#143352" stopOpacity=".14"/>
+    </radialGradient>
+    <radialGradient id="at-mask">
+      <stop offset=".6" stopColor="var(--at-field)" stopOpacity="0"/>
+      <stop offset="1" stopColor="var(--at-field)" stopOpacity=".86"/>
+    </radialGradient>
+  </>;
 }
 
 export function MapView({model,scene,tone,globe,references,matches,kind,ids,edges,group,active,secondary,marks,onPost,onPair,onGroup}:Props) {
@@ -99,39 +123,64 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
   const [cameras,setCameras]=useState<Record<string,Camera>>({});
   const cameraKey=scene+(globe?'sphere':'plane');
   const camera=cameras[cameraKey] ?? origin;
+  const reduced=useReducedMotion();
+  const [still,setStill]=useState(false);
+  const [dragging,setDragging]=useState(false);
   const [spin,setSpin]=useState(false);
   const [angle,rotate]=useState<Point>([0,0]);
-  const [yaw,pitch]=angle;
+
   const radius=Math.min(w,h)*.45;
   const cloudsByGroup=useMemo(()=>clouds(model,tone),[model,tone]);
   const {x,y,z}=camera;
   const drag=useRef<{x:number;y:number;base:Camera;angles:Point}|null>(null);
   const moved=useRef(false);
   const [hover,setHover]=useState<number>();
+  const [focusId,setFocusId]=useState<number>();
+  useEffect(()=>{
+    setFocusId(undefined);
+    setHover(undefined);
+  },[scene,globe]);
   const plane=useMemo(()=>position(model,kind,ids,group,w,h),[model,kind,ids,group,w,h]);
+  const sphere=useMemo(()=>globe?sphereLayout(plane,w,h,radius,world):[],[globe,plane,w,h,radius,world]);
+  const project=projection(angle,radius);
   const select=world? active<0?active:group : active;
   const orient=(id:number)=>{
-    const p=plane.find(p=>p.id===id);
+    const p=sphere.find(p=>p.id===id);
     if(!p)return;
-    const {u,v,q}=onSphere(p.x,p.y,w,h);
+    const [u,v,q]=p.xyz;
     rotate([-Math.atan2(u,q),Math.atan2(v,Math.hypot(u,q))]);
   };
-  useEffect(()=>{if(globe)orient(select);},[scene,globe,select]);
+  useLayoutEffect(()=>{if(globe)orient(select);},[scene,globe,select,w,h]);
   useEffect(()=>{
-    if(!spin||!globe||hover!==undefined)return;
-    const timer=window.setInterval(()=>rotate(([a,b])=>[a+0.009,b]),60);
-    return ()=>window.clearInterval(timer);
-  },[spin,globe,hover]);
-  const points=plane.map(p=>{
-    if(!globe)return {...p,depth:1};
-    const {u,v,q}=onSphere(p.x,p.y,w,h);
-    const f=q*Math.cos(yaw)-u*Math.sin(yaw);
-    const depth=f*Math.cos(pitch)+v*Math.sin(pitch);
-    return {...p,depth,x:radius*(u*Math.cos(yaw)+q*Math.sin(yaw)),
-      y:radius*(v*Math.cos(pitch)-f*Math.sin(pitch)),r:p.r*(.54+.38*depth)};
-  });
+    if(!spin||!globe||hover!==undefined||focusId!==undefined)return;
+    let last=performance.now();
+    function tick(now:number){
+      const step=Math.min(64,now-last)*.00009/Math.max(1,z);
+      last=now;
+      rotate(([a,b])=>[a+step,b]);
+      frame=requestAnimationFrame(tick);
+    }
+    let frame=requestAnimationFrame(tick);
+    return ()=>cancelAnimationFrame(frame);
+  },[spin,globe,hover,focusId,z]);
+  const points=globe?sphere.map(({id,r,xyz})=>{
+    const projected=project(xyz);
+    return {id,...projected,r:r*(.28+.7*fade((projected.depth+.34)/1.27))};
+  }):plane.map(p=>({...p,depth:1}));
+  const order=points.map((p,i)=>({...p,i}));
+  if(globe)order.sort((a,b)=>a.depth-b.depth);
   const point=hover===undefined?undefined:points.find(p=>p.id===hover);
-  const lit=point?.id??select;
+  const tracing=world&&!dragging&&(point!==undefined||focusId!==undefined);
+  const lit=dragging?select:point?.id??focusId??select;
+  const adjacent=new Set<number>();
+  if(world)for(const [a,b,s] of edges){
+    const p=ids[a],q=ids[b];
+    if(p!==lit&&q!==lit)continue;
+    if(tracing||(p<0||q<0?s>=370:references||s>=3))adjacent.add(p===lit?q:p);
+  }
+  const drifting=world&&!globe&&!reduced;
+  const paused=still||tracing||dragging;
+  useMapDrift(root,points,drifting,paused,select,z);
   const postId=point?(world?-point.id-1:point.id):-1;
   const info=postId>=0?model.layers.readings[postId]:null;
   const hoverGroup=world&&point&&point.id>=0?model.groups[point.id]:undefined;
@@ -156,25 +205,9 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
     el.addEventListener('wheel',wheel,{passive:false});
     return ()=>el.removeEventListener('wheel',wheel);
   });
-  const shown=new Map<number,number>();
-  if(world){
-    const occupied:number[][]=[];
-    const ranked=[...points].sort((a,b)=>Number(b.id===lit)-Number(a.id===lit)||b.r-a.r);
-    for(const p of ranked) {
-      if(p.id<0||p.depth<0)continue;
-      const width=(model.groups[p.id].name.length*6.2+7)/z;
-      if(p.id!==lit && (p.r*z<6 || shown.size>w*h*z*z/20500)) continue;
-      for(const sign of [1,-1]) {
-        const cy=p.y+sign*(p.r+11/z);
-        const left=(p.x-width)*z+x+w/2, top=cy*z+y+h/2;
-        if(p.id!==lit && (left<2 || left+2*width*z>w-2 || top<12 || top>h-12 ||
-          occupied.some(([a,b,k])=>Math.abs(p.x-a)<width+k+18/z && Math.abs(cy-b)<38/z) ||
-          points.some(q=>q!==p && Math.abs(p.x-q.x)<width+q.r/2 && Math.abs(cy-q.y)<q.r*0.7+3/z))) continue;
-        occupied.push([p.x,cy,width]); shown.set(p.id,cy); break;
-      }
-    }
-  }
-  return <div className="at-map" ref={root}>
+  const tipLeft=world&&point?(point.x*z+x>0?116:w-116):undefined;
+  const shown=near?[]:captions(points,model,world,lit,select,w,h,camera,globe,matches,adjacent,tracing,tipLeft);
+  return <div className={`at-map${world?' at-world':''}${tracing?' at-tracing':''}`} ref={root}>
     <svg viewBox={`0 0 ${w} ${h}`} aria-label={world?'全局题簇图':near?'近邻关系图':'题簇成员图'} tabIndex={0}
       onPointerDown={e=>{
         moved.current=false;
@@ -185,49 +218,78 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
       onPointerMove={e=>{
         if(!drag.current) return;
         const d=drag.current,dx=e.clientX-d.x,dy=e.clientY-d.y;
-        if(Math.hypot(dx,dy)>4) moved.current=true;
-        if(moved.current&&globe)rotate([d.angles[0]+dx/radius,d.angles[1]-dy/radius]);
+        if(!moved.current&&Math.hypot(dx,dy)>4){
+          moved.current=true;
+          setDragging(true);
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+        if(moved.current&&globe)rotate([d.angles[0]+dx/(radius*z),d.angles[1]-dy/(radius*z)]);
         else if(moved.current) change({...d.base,x:d.base.x+dx,y:d.base.y+dy});
       }}
-      onPointerLeave={()=>{drag.current=null; setHover(undefined);}}
-      onPointerCancel={()=>{drag.current=null;}}
-      onPointerUp={()=>{drag.current=null;}}>
-      <g transform={`translate(${w/2+x} ${h/2+y}) scale(${z})`}>
+      onPointerLeave={()=>{drag.current=null;setDragging(false); setHover(undefined);}}
+      onPointerCancel={()=>{drag.current=null;setDragging(false);}}
+      onPointerUp={()=>{drag.current=null;setDragging(false);}}>
+      <g key={globe?'globe':drifting?'drift':'plane'} transform={`translate(${w/2+x} ${h/2+y}) scale(${z})`}>
 
         <defs>
-          <marker id="at-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
-            <path d="M0 0L8 4 0 8Z" fill="var(--at-ref)"/>
+          <Lighting/>
+          <marker id="at-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+            <path d="M0 1L10 5 0 9 2.5 5Z" fill="var(--at-ref)"/>
           </marker>
-          <radialGradient id="at-ocean"><stop stopColor="#3299cb" stopOpacity=".02"/>
-            <stop offset="1" stopColor="#3299cb" stopOpacity=".16"/></radialGradient>
+          <radialGradient id="at-ocean" cx=".43" cy=".36" r=".66">
+            <stop stopColor="var(--at-surface)" stopOpacity=".84"/>
+            <stop offset=".72" stopColor="var(--at-water)" stopOpacity=".08"/>
+            <stop offset="1" stopColor="var(--at-water)" stopOpacity=".24"/>
+          </radialGradient>
         </defs>
-        {globe&&<g pointerEvents="none" stroke="#5296b7" strokeOpacity=".32">
+        {globe&&<g pointerEvents="none" stroke="var(--at-water)" strokeOpacity=".42">
           <circle r={radius} fill="url(#at-ocean)"/>
-          {[-.65,0,.65].map(k=><ellipse key={k} rx={radius*Math.sqrt(1-k*k)} ry={radius*.13} cy={k*radius} fill="none"/>)}
-          {[.32,.72].map(k=><ellipse key={k} rx={radius*k} ry={radius} fill="none"/>)}
+          <path d={grid(project)} fill="none" strokeDasharray="1 5" strokeLinecap="round" strokeOpacity=".29"/>
         </g>}
+        {world&&!globe&&<rect x={-w/2} y={-h/2} width={w} height={h} fill="url(#at-mask)" pointerEvents="none"/>}
         {edges.map(([a,b,s],i)=>{
           const p=points[a],q=points[b];
-          if(!p||!q||p.depth<0||q.depth<0) return null;
+          if(!p||!q)return null;
+          const depth=Math.min(p.depth,q.depth);
+          if(depth<=0)return null;
           const hot=lit===p.id||lit===q.id;
-          const topic=world && (p.id<0||q.id<0);
-          if(world&&!hot&&(topic||s<(references?2:3)))return null;
-          const marked=near && a===0 && marks.has(q.id);
+          const topic=world&&(p.id<0||q.id<0);
+          const weak=world&&(topic?references||s<370:s<(references?2:3));
+          if(weak&&!hot)return null;
+          const marked=near&&a===0&&marks.has(q.id);
           const direct=world&&references&&!topic;
-          const dx=q.x-p.x,dy=q.y-p.y;
-          const k=direct?Math.min(.42,(q.r+3)/(Math.hypot(dx,dy)||1)):0;
-          return <g key={i} onClick={()=>{if(!world&&!moved.current)onPair(p.id,q.id);}}>
-            <line x1={p.x} y1={p.y} x2={q.x-k*dx} y2={q.y-k*dy}
-              stroke={direct?'var(--at-ref)':marked||topic?'#d7932d':hot?'#159e99':near&&a===0?'#5b98c3':'#8caac5'}
-              markerEnd={direct?'url(#at-arrow)':undefined}
-              opacity={hot?.88:world?.45:near&&a!==0?.28:.53} strokeDasharray={marked||topic?'5 4':undefined}
-              strokeWidth={world?Math.min(4,Math.sqrt(s)*.72):near&&a===0?1.7+s/480:hot?2:1.2}/>
-            {!world && <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="transparent" strokeWidth={10} cursor="pointer">
+          const bend=direct?.23:topic?.18:world?(a%2?1:-1)*(.155+.048*(i%3)):near?0:.055;
+          const path=arc(p,q,globe?radius:0,bend);
+          if(!path)return null;
+          const cross=world&&!topic&&model.groups[p.id].region!==model.groups[q.id].region;
+          const color=direct?'var(--at-ref)':marked||topic?'var(--at-topic)':hot?'var(--at-link)':
+            world&&!cross?regionColor(model.groups[p.id].region):near&&a===0?'#5b98c3':'var(--at-edge)';
+          const emphasis=hot&&(direct||!weak||tracing);
+          const strength=hot?(emphasis?.94:.42):tracing?.045:direct?.48:topic?.3:world?Math.min(.52,.22+s*.025):near&&a!==0?.28:.53;
+          const width=world?(emphasis?topic?1.55:1.9:weak?.9:topic?1:Math.min(2.6,Math.sqrt(s)*.58)):
+            near&&a===0?1.7+s/480:hot?2:1.2;
+          return <g key={i} fill="none" opacity={strength*fade(depth/.44)} className="at-edge"
+            data-from={a} data-to={b} data-bend={bend} pointerEvents={world?'none':undefined}
+            onClick={()=>{if(!world&&!moved.current)onPair(p.id,q.id);}}>
+            {emphasis&&world&&<>
+              <path d={path} stroke="var(--at-field)" strokeWidth={width+4} opacity=".72"/>
+              <path d={path} stroke={color} strokeWidth={width+3} opacity=".18"/>
+            </>}
+            {emphasis&&world&&!direct&&!topic&&<linearGradient id={'at-arc-'+i} gradientUnits="userSpaceOnUse"
+              x1={p.x} y1={p.y} x2={q.x} y2={q.y}>
+              <stop stopColor={regionColor(model.groups[p.id].region)}/>
+              <stop offset=".45" stopColor="var(--at-link)"/>
+              <stop offset="1" stopColor={regionColor(model.groups[q.id].region)}/>
+            </linearGradient>}
+            <path d={path} stroke={emphasis&&world&&!direct&&!topic?`url(#at-arc-${i})`:color} markerEnd={direct?'url(#at-arrow)':undefined}
+              strokeDasharray={marked||topic?'4 4':weak&&!direct?'1 3.5':undefined} strokeLinecap="round"
+              strokeWidth={width}/>
+            {!world && <path d={path} stroke="transparent" strokeWidth={10} cursor="pointer">
               <title>{model.short(p.id)} ↔ {model.short(q.id)}</title>
-            </line>}
+            </path>}
           </g>;
         })}
-        {points.map(({x:px,y:py,r,id,depth},i)=>{
+        {order.map(({x:px,y:py,r,id,depth,i})=>{
           const selected=id===select, hot=id===lit, center=!world&&i===0;
           const g=world&&id>=0?model.groups[id]:undefined;
           const post=world?-id-1:id;
@@ -236,47 +298,74 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           const label=g?g.name:model.short(post);
           const data=!g?model.layers.readings[post]:undefined;
           const value=data&&tone!=='base'?ink(tone,data):null;
-          const color=g?colors[g.region]??'#7893aa':value?.color??(topic?'#d8881a':center?'#1276ad':extension?'#7399bc':marks.has(id)?'#c77225':'#059692');
+          const color=g?regionColor(g.region):value?.color??(topic?'var(--at-topic)':center?'#1276ad':extension?'#7399bc':marks.has(id)?'#c77225':'#059692');
           const activate=()=>g?onGroup(id):onPost(post);
           const below=r<16||!!topic;
           const textSize=below?clamp(11/z,6,14):clamp(r*1.7/label.length,8,14);
           const score=near&&r>=24&&edges[i-1]?.[2];
           const tip=g?model.groupName(id)+' · '+g.members.length+' 帖':(topic?topic.name:model.catalog[post][2])+
             (data&&tone!=='base'?' · '+display(tone,reading(data,tone)):'');
+          const neighbor=adjacent.has(id);
           const muted=matches&&!matches.has(id);
+          const alpha=muted?.14:tracing&&!hot&&!neighbor?.18:g&&!hot&&!neighbor?Math.min(1,.63+r*.029):1;
+          const rim=hot||selected||neighbor;
+          const rimColor=selected?'var(--at-selection)':hot?'var(--at-link)':color;
           return <g key={id} transform={`translate(${px} ${py})`}
-            opacity={depth<0?.12:muted?.14:globe?.52+depth*.48:1} pointerEvents={depth<0?'none':undefined}
+            opacity={alpha*(globe?.055+.19*fade(depth+1)+.755*fade(depth/.74):1)} pointerEvents={depth<0?'none':undefined}
             role="button" tabIndex={depth<0?-1:0} aria-label={tip} className="at-node"
+            onFocus={e=>{if(e.currentTarget.matches(':focus-visible'))setFocusId(id);}}
+            onBlur={()=>setFocusId(undefined)}
             onPointerEnter={e=>{if(e.pointerType!=='touch')setHover(id);}} onPointerLeave={()=>setHover(undefined)}
             onClick={()=>{if(!moved.current)activate();}}
             onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate();}}} cursor="pointer">
-            <circle r={Math.max(11/z,r+2)} fill="transparent"/>
-            {(selected||hot||secondary===id||center)&&<circle r={r+4} stroke={selected?'#ea9d27':center?'#328fcb':'#18a89b'} fill="none" strokeWidth={selected?3:1.7}/>}
-            {topic?<path d={`M0 ${-r-2} L${r+2} 0 0 ${r+2} ${-r-2} 0Z`} fill={color} stroke="var(--at-surface)" strokeWidth="1.5"/>:
-            <circle r={r} fill={g?color:center&&!below?'#115681':below?color:'var(--at-surface)'} strokeDasharray={extension?'3 2':undefined}
-              fillOpacity={g?.09:extension?.28:below?value?.opacity??1:1} stroke={color} strokeOpacity={g?.3:value?.opacity??1} strokeWidth={center||value?2.6:1.45}/>}
-            {g&&<g transform={`scale(${r})`} color={color}>{cloudsByGroup[id]}</g>}
-            {!g&&depth>=0&&(!world||hot||selected||z>1.8)&&<text textAnchor="middle" y={below?r+textSize+2:score?-1:textSize*.34}
+            <circle r={Math.max((world?7:11)/z,r+2)} fill="transparent"/>
+            <g pointerEvents="none" color={color}>
+              {world&&rim&&<circle r={r*(hot?2.85:1.8)} fill="url(#at-flare)" opacity={hot?1:.43}/>}
+              {g?<g transform={`scale(${r})`}>
+                <circle r={tone==='base'?2.24:1.45} fill={`url(#at-haze${g.region})`} opacity={tone==='base'?'var(--at-mist)':.28}/>
+                <g key={tone} className={tone==='base'?'at-grains':undefined}>
+                  {cloudsByGroup[id]}
+                </g>
+              </g>:topic?<g transform={`rotate(45) scale(${r*.73})`}>
+                <rect x="-1" y="-1" width="2" height="2" rx=".28" fill="var(--at-surface)"/>
+                <rect x="-1" y="-1" width="2" height="2" rx=".28" fill={color}
+                  fillOpacity={hot?.48:.17} stroke={color} strokeWidth=".24"/>
+                <circle r=".43" fill={color}/>
+              </g>:<>
+                <circle r={r} fill={center&&!below?'#115681':below?color:'var(--at-surface)'} strokeDasharray={extension?'3 2':undefined}
+                  fillOpacity={extension?.28:below?value?.opacity??1:1} stroke={color} strokeOpacity={value?.opacity??1} strokeWidth={center||value?2.6:1.45}/>
+                {tone==='base'&&<circle r={r} fill="url(#at-sheen)"/>}
+              </>}
+              {world&&rim&&<circle r={r+(selected||hot?4:2.4)} stroke={rimColor} fill="none"
+                strokeWidth={hot?2:1.1} opacity={hot?1:neighbor?.67:.9}/>}
+              {world&&hot&&<circle r={r+7} stroke={rimColor} strokeOpacity=".36" fill="none" strokeWidth="1"/>}
+              {!world&&(selected||hot||secondary===id||center)&&<circle r={r+4} stroke={selected?'#ea9d27':center?'#328fcb':'#18a89b'} fill="none" strokeWidth={selected?3:1.7}/>}
+            </g>
+            {!world&&depth>=0&&(near||!below)&&<text textAnchor="middle" y={below?r+textSize+2:score?-1:textSize*.34}
               fontSize={textSize} fontWeight={center||hot?800:600} fill={center&&!below?'white':'var(--ink)'}
               stroke={below?'var(--at-field)':'none'} strokeWidth={below?textSize*.3:0} paintOrder="stroke">{label}</text>}
-            {!!score&&<text y={14} fontSize={10.5} textAnchor="middle" fill="var(--muted)">{(score/1000).toFixed(2)}</text>}
+            {!!score&&depth>=0&&<text y={14} fontSize={10.5} textAnchor="middle" fill="var(--muted)">{(score/1000).toFixed(2)}</text>}
             {value&&r>=16&&<circle cx={r*.73} cy={-r*.73} r={5} fill={color} fillOpacity={value.opacity} stroke="var(--at-surface)"/>}
           </g>;
         })}
-        {world&&[...shown].reverse().map(([id,cy])=>
-          <text key={id} x={points[id].x} y={cy+4/z} fontSize={12/z} fontWeight={700}
-            onClick={()=>{if(!moved.current)onGroup(id);}} cursor="pointer" textAnchor="middle"
-            className="at-world-label" stroke="var(--at-field)" fill={lit===id?'var(--accent)':'var(--ink)'} strokeWidth={5/z}
-            strokeLinejoin="round" paintOrder="stroke">{model.groups[id].name}</text>)}
       </g>
+      {shown.map(({id,x,y,name,size,focus,topic,depth})=>
+        <text key={`${scene}-${globe}-${drifting}-${id}`} data-caption={world?ids.indexOf(id):undefined} x={x} y={y+size*.34} fontSize={size} fontWeight={focus?800:650}
+          opacity={(globe?fade(depth/(focus?.23:.5)):1)*(tracing&&id!==lit&&!adjacent.has(id)?.14:1)}
+          onClick={()=>{if(!moved.current)world&&id>=0?onGroup(id):onPost(world?-id-1:id);}}
+          cursor="pointer" textAnchor="middle" className="at-world-label" stroke="var(--at-field)"
+          fill={focus?'var(--accent)':topic?'var(--at-topic-text)':size>=13?'var(--ink)':'var(--at-caption)'} strokeWidth={4}
+          strokeLinejoin="round" paintOrder="stroke">{name}</text>)}
     </svg>
-    {point&&point.depth>=0&&!drag.current&&<div className="at-tip"
-      style={{left:clamp(w/2+point.x*z+x,110,w-110),top:clamp(h/2+point.y*z+y-point.r*z-12,74,h-16)}}>
+    {point&&point.depth>=0&&!dragging&&<div className="at-tip"
+      style={world?{left:tipLeft,top:86}:{left:clamp(w/2+point.x*z+x,110,w-110),top:clamp(h/2+point.y*z+y-point.r*z-12,74,h-16)}}>
       {hoverGroup?<><strong>{model.groupName(point.id)}</strong>
         <span>{hoverGroup.members.length} 帖 · {hoverGroup.lines.length} 条边 · 代表帖 {model.short(hoverGroup.members[0])}</span></>:
         info&&<><strong>{model.topics.get(postId)?.name??model.catalog[postId][2]}</strong>
           <span>{tone==='base'?'术语层次 '+display('level',info[0])+' · 被引 '+info[4]+' 帖':tones[tone]+' '+display(tone,reading(info,tone))}</span></>}
     </div>}
+    {drifting&&<button className="at-drift" aria-label={still?'继续漂移':'暂停漂移'} title={still?'继续漂移':'暂停漂移'}
+      onClick={()=>setStill(!still)}><span aria-hidden="true">{still?'▶':'Ⅱ'}</span></button>}
     <div className="at-zoom">
       <button hidden={!globe} aria-pressed={spin} onClick={()=>setSpin(!spin)}>{spin?'暂停':'自转'}</button>
       <button aria-label="缩小"  onClick={()=>zoom(0.8)}>−</button>
