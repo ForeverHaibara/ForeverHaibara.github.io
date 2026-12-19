@@ -17,6 +17,7 @@ export interface Detail {
   geo: [number[], number[]];
 }
 export interface Graph {
+  searchTags?: Record<string, number[]>;
   catalog: [string, number[], string, number[]][];
   terms: string[]; groups: Group[]; ties: Edge[];
 }
@@ -46,8 +47,17 @@ export function createModel(graph: Graph, manifest: Manifest, layers:Layers=empt
   const membership = new Map<number, number>();
   groups.forEach((g, i) => g.members.forEach(n => membership.set(n, i)));
   const cache = new Map<string, Promise<Record<string,Detail>>>();
-  const normalized = catalog.map(([, , title, keys]) =>
-    (title + ' ' + keys.map(k => terms[k]).join(' ')).normalize('NFKC').toLowerCase());
+  const labels = catalog.map(() => new Set<string>());
+  for (const [label, ids] of Object.entries(graph.searchTags ?? {})) {
+    for (const i of ids) labels[i].add(label);
+  }
+  const fold = (s:string) => s.normalize('NFKC').toLowerCase().replace(/[‐‑–—−·]/g, '-');
+  const normalized = catalog.map(([, , title, keys], i) => {
+    const [, , , , , top, pair, gaps] = layers.readings[i];
+    for (const k of [...top, ...pair, ...gaps.map(([id]) => id)]) labels[i].add(layers.words[k]);
+    const text = fold([title, ...keys.map(k => terms[k]), ...labels[i]].join(' '));
+    return text.includes('steiner-gergonne') ? text + ' gergonne-steiner' : text;
+  });
   return {
     ...graph, index, membership, layers, hasLayers:manifest.schema===2,
     topics:new Map(layers.topics.map(t=>[t.id,t])),
@@ -57,7 +67,7 @@ export function createModel(graph: Graph, manifest: Manifest, layers:Layers=empt
     },
     short: (n: number) => String(catalog[n][1][0] ?? '·' + catalog[n][0].slice(-5)),
     search(query: string) {
-      const words = query.normalize('NFKC').toLowerCase().trim().split(/\s+/)
+      const words = fold(query).trim().split(/\s+/)
         .map(s => s.replace(/^x[_({]?(\d+)[)}]?$/, 'x$1').replace(/^#/, ''));
       return catalog.flatMap(([tid, nums, , keys], i) => words.every(w =>
         /^\d+$/.test(w) ? tid === w || nums.includes(Number(w)) :
