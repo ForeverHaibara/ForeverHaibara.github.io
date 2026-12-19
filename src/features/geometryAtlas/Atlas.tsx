@@ -269,7 +269,13 @@ function Explorer({model:m}:{model:Model}) {
         if(j>=0)edges.push([i,j,0]);
       }
     }
-    if(hubs)for(const [id,v] of stats.topics.slice(0,8))if(v>=threshold||id===focus)ids.push(id);
+    if(hubs)for(const [id,v] of stats.topics.slice(0,8))if(v>=threshold||id===focus){
+      const i=ids.push(id)-1;
+      for(const [member,strength] of m.topics.get(id)?.items??[]){
+        const j=g.members.indexOf(member);
+        if(j>=0)edges.push([i,j,strength]);
+      }
+    }
     return {ids,edges};
   },[m,world,near,center,g,local,hubs,references,stats,threshold,focus]);
   const matches=words.length&&!near?new Set(g.members.filter(n=>words.every(k=>m.catalog[n][3].some(i=>m.terms[i]===k)))):undefined;
@@ -334,7 +340,6 @@ function Explorer({model:m}:{model:Model}) {
       setCopied(true);window.setTimeout(()=>setCopied(false),1500);
     }catch{window.prompt('复制链接',window.location.href);}
   };
-  const visibleMarks=new Set(marked?related.keys():[]);
   return <div className="at-slot" ref={slot}>{createPortal(
     <section className={'at-root'+(wide?' at-wide':'')+(dark?' at-dark':'')+(sheet?' at-sheet-open':'')} lang="zh-CN">
     <header className="at-head">
@@ -395,14 +400,14 @@ function Explorer({model:m}:{model:Model}) {
         </div>}
         <MapView model={m} scene={scene} kind={kind} ids={ids} edges={edges}
           tone={tone} references={references} globe={globe} matches={world?undefined:matches}
-          group={group??0} active={world&&topic?-1-selected:selected} secondary={compared?other:undefined} marks={near?visibleMarks:new Set()}
+          group={group??0} active={world&&topic?-1-selected:selected} secondary={compared?other:undefined} marks={near&&marked?local?.labels:undefined} scores={near?local?.scores:undefined}
           onPost={n=>preview(n)} onPair={(a,b)=>{setPin(undefined);preview(b,a);}}
           onGroup={i=>i===group?openGroup(i):to('world',m.groups[i].members[0])}/>
         <Legend tone={tone}/>
         <div className="at-foot">{globe?'拖动旋转，选择定位可将当前节点转到正面。':world?
           (references?'箭头指向被提及的题簇。选中题簇显示较弱的引用。':'一点一帖，再次点选题簇可展开。')+(hubs?' 菱形为专题帖。':''):
           near&&ids.length===1?(detail?'当前没有邻题，可换一种排序或搜索其他帖子。':'正在加载邻题…'):
-          near?'双环为中心，虚线为标注联系。点邻题预览，点连线对照两端。':'金圈为选中帖，虚圈为延伸帖，菱形为专题帖。点连线对照。'}</div>
+          near?'蓝线连接中心题，青线连接邻题，虚线表示标注。点击连线对照两题。':tone!=='base'?'虚圈为延伸帖，菱形为专题帖。点连线对照。':'蓝色为代表帖，紫色为跨簇帖，虚圈为延伸帖，菱形为专题帖。点连线对照。'}</div>
       </div>
       <aside className="at-side" ref={panel} aria-label="帖子详情">
         <button className="at-handle" aria-expanded={sheet} onClick={()=>setSheet(!sheet)}>{sheet?'收起详情 ↓':'展开详情 ↑'}</button>

@@ -1,3 +1,5 @@
+import { NearGlyph, NearLinks, NearPaint, TopicDiamond } from './NearGraph.tsx';
+import { nearLayout, nearPath } from './nearLayout.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { display, ink, reading, tones, type Tone } from './layers.ts';
 import type { Edge, Kind, Model, Point } from './data.ts';
@@ -14,49 +16,52 @@ const clamp = (v:number,a:number,b:number) => Math.min(b,Math.max(a,v));
 interface Props {
   model:Model; scene:string; kind:Kind; ids:number[]; edges:Edge[]; group:number;
   tone:Tone; globe:boolean; references:boolean; matches?:Set<number>;
-  active:number; secondary?:number; marks:Set<number>; onPost:(n:number)=>void;
+  active:number; secondary?:number; marks?:Map<number,string[]>; scores?:Map<number,number>; onPost:(n:number)=>void;
   onPair:(a:number,b:number)=>void; onGroup:(g:number)=>void;
 }
 
 function position(model:Model, kind:Kind, ids:number[], group:number, w:number,h:number) {
   if(kind==='world')return worldLayout(model,ids,w,h);
-  const near = kind === 'near';
+
+  const cluster=model.groups[group], stats=model.layers.groups[group];
+  const means=[0,1].map(k=>cluster.xy.reduce((sum,p)=>sum+p[k],0)/Math.max(1,cluster.xy.length));
   const compressed = Math.min(1.25,Math.sqrt(w*h/520000));
   const points = ids.map((id,i) => {
-    let x:number, y:number, r:number;
-    if (near) {
-      const t = (i-1)*2.4-1.7, d = i ? (ids.length>9 && i<=Math.floor(ids.length*.35) ? 0.22 : 0.38) : 0;
-      x = Math.cos(t)*d*w; y = Math.sin(t)*d*h;
-      r = clamp(Math.sqrt(w*h/ids.length)*0.15,16,32) + (i===0 ? 7 : 0);
-    } else {
-      const xy = model.groups[group].xy[i];
-      if(!xy) {
-        const angle=2.4*(i-model.groups[group].members.length);
-        return {x:Math.cos(angle)*w*.45,y:Math.sin(angle)*h*.44,r:7,id};
-      }
-      const span=ids.length>model.groups[group].members.length?.34:.42;
-      const spread=(v:number)=>v+.26*(1-v*v)*Math.tanh(3.5*v);
-      x = spread(xy[0])*w*span; y = spread(xy[1])*h*span;
-      r = clamp(Math.sqrt(w*h/ids.length)*0.074,5,17) + Math.min(7,Math.sqrt(model.layers.groups[group].degree[i]??1)*1.7);
+    const xy=cluster.xy[i];
+    if(!xy){
+      const topic=model.topics.get(id);
+      const extra=stats.more.find(([n])=>n===id);
+      const links=topic?topic.items.map(([n])=>n):extra?.[2]??[];
+      const host=links.map(n=>cluster.members.indexOf(n)).find(j=>j>=0);
+      const anchor=host===undefined?undefined:cluster.xy[host];
+      const angle=anchor?Math.atan2(anchor[1],anchor[0])+.23*Math.sin(i*4):2.4*(i-cluster.members.length);
+      const strength=extra?.[1]??stats.topics.find(([n])=>n===id)?.[1]??0;
+      const radius=(topic?8:5)+strength/120;
+      return {x:Math.cos(angle)*w*.44,y:Math.sin(angle)*h*.43,r:radius*Math.max(.72,compressed),id};
     }
-    return {x,y,r, id};
+    const span=ids.length>cluster.members.length?.34:.42;
+    const spread=(v:number,k:number)=>v+.33*(1-v*v)*Math.tanh(2.7*(v-means[k]));
+    const x=spread(xy[0],0)*w*span,y=spread(xy[1],1)*h*span;
+    const scale=clamp(Math.sqrt(w*h/ids.length)/91,.64,1.52);
+    const r=clamp((6+3.1*Math.sqrt(stats.degree[i]??1)+(i===0?3:0))*scale,5,26);
+    return {x,y,r,id};
   });
   for (let iter=0;iter<65;iter++) {
     for (let i=0;i<points.length;i++) {
       const p=points[i];
       for (let j=0;j<i;j++) {
         const q=points[j], dx=p.x-q.x || 0.01, dy=p.y-q.y || 0.01;
-        const min=p.r+q.r+(near?12:Math.min(24,24*compressed));
+        const min=p.r+q.r+Math.min(24,24*compressed);
         if (Math.abs(dx)>min || Math.abs(dy)>min) continue;
         const d=Math.hypot(dx,dy);
         if(d>=min) continue;
-        const fixed=near && j===0, k=(min-d)/d*(fixed?1:0.5);
+        const k=(min-d)/d*.5;
         p.x+=dx*k; p.y+=dy*k;
-        if(!fixed) { q.x-=dx*k; q.y-=dy*k; }
+        q.x-=dx*k; q.y-=dy*k;
       }
     }
     for(const p of points){
-      const a=w/2-p.r-12, b=h/2-p.r-(near?12:20);
+      const a=w/2-p.r-12, b=h/2-p.r-20;
       p.x=clamp(p.x,-a,a); p.y=clamp(p.y,-b,b);
     }
   }
@@ -116,7 +121,7 @@ function Lighting(){
   </>;
 }
 
-export function MapView({model,scene,tone,globe,references,matches,kind,ids,edges,group,active,secondary,marks,onPost,onPair,onGroup}:Props) {
+export function MapView({model,scene,tone,globe,references,matches,kind,ids,edges,group,active,secondary,marks,scores,onPost,onPair,onGroup}:Props) {
   const root = useRef<HTMLDivElement>(null);
   const [size,setSize]=useState<Point>([860,540]);
   const [w,h]=size, world=kind==='world', near=kind==='near';
@@ -142,7 +147,9 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
     setFocusId(undefined);
     setHover(undefined);
   },[scene,globe]);
-  const plane=useMemo(()=>position(model,kind,ids,group,w,h),[model,kind,ids,group,w,h]);
+  const [wire,setWire]=useState<number>();
+  useEffect(()=>setWire(undefined),[edges]);
+  const plane=useMemo(()=>near?nearLayout(ids,edges,w,h):position(model,kind,ids,group,w,h),[model,kind,ids,group,w,h,near,edges]);
   const sphere=useMemo(()=>globe?sphereLayout(plane,w,h,radius,world):[],[globe,plane,w,h,radius,world]);
   const project=projection(angle,radius);
   const select=world? active<0?active:group : active;
@@ -175,13 +182,13 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
   const order=points.map((p,i)=>({...p,i}));
   if(globe)order.sort((a,b)=>a.depth-b.depth);
   const point=hover===undefined?undefined:points.find(p=>p.id===hover);
-  const tracing=world&&!dragging&&(point!==undefined||focusId!==undefined);
+  const tracing=!near&&!dragging&&(point!==undefined||focusId!==undefined);
   const lit=dragging?select:point?.id??focusId??select;
   const adjacent=new Set<number>();
-  if(world)for(const [a,b,s] of edges){
+  if(!near)for(const [a,b,s] of edges){
     const p=ids[a],q=ids[b];
     if(p!==lit&&q!==lit)continue;
-    if(tracing||(p<0||q<0?s>=370:references||s>=3))adjacent.add(p===lit?q:p);
+    if(!world||tracing||(p<0||q<0?s>=370:references||s>=3))adjacent.add(p===lit?q:p);
   }
   const drifting=world&&!globe&&!reduced;
   const paused=still||tracing||dragging;
@@ -254,6 +261,7 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
 
         <defs>
           <Lighting/>
+          <NearPaint/>
           <marker id="at-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
             <path d="M0 1L10 5 0 9 2.5 5Z" fill="var(--at-ref)"/>
           </marker>
@@ -268,31 +276,35 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           <path d={grid(project)} fill="none" strokeDasharray="1 5" strokeLinecap="round" strokeOpacity=".29"/>
         </g>}
         {world&&!globe&&<rect x={-w/2} y={-h/2} width={w} height={h} fill="url(#at-mask)" pointerEvents="none"/>}
-        {edges.map(([a,b,s],i)=>{
+        {near?<NearLinks points={points} edges={edges} model={model} marks={marks} lit={lit}
+          active={active} secondary={secondary} wire={dragging?undefined:wire} onWire={setWire}
+          onPair={(a,b)=>{if(!moved.current)onPair(a,b);}}/>:edges.map(([a,b,s],i)=>{
           const p=points[a],q=points[b];
           if(!p||!q)return null;
           const depth=Math.min(p.depth,q.depth);
           if(depth<=0)return null;
           const hot=lit===p.id||lit===q.id;
+          const soft=!world&&Math.max(a,b)>=model.groups[group].members.length;
+          const thematic=soft&&(model.topics.has(p.id)||model.topics.has(q.id));
+          const weight=clamp((s-240)/430,0,1);
           const topic=world&&(p.id<0||q.id<0);
           const weak=world&&(topic?references||s<370:s<(references?2:3));
           if(weak&&!hot)return null;
-          const marked=near&&a===0&&marks.has(q.id);
           const direct=world&&references&&!topic;
-          const bend=direct?.23:topic?.18:world?(a%2?1:-1)*(.155+.048*(i%3)):near?0:.055;
-          const path=arc(p,q,globe?radius:0,bend);
+          const bend=direct?.23:topic?.18:world?(a%2?1:-1)*(.155+.048*(i%3)):.055;
+          const path=!world&&!globe?nearPath(points,a,b):arc(p,q,globe?radius:0,bend);
           if(!path)return null;
           const cross=world&&!topic&&model.groups[p.id].region!==model.groups[q.id].region;
-          const color=direct?'var(--at-ref)':marked||topic?'var(--at-topic)':hot?'var(--at-link)':
-            world&&!cross?regionColor(model.groups[p.id].region):near&&a===0?'#5b98c3':'var(--at-edge)';
+          const color=direct?'var(--at-ref)':topic||thematic?'var(--at-topic)':hot?'var(--at-link)':
+            !world&&soft?'var(--near-spoke)':world&&!cross?regionColor(model.groups[p.id].region):'var(--at-edge)';
           const emphasis=hot&&(direct||!weak||tracing);
-          const strength=hot?(emphasis?.94:.42):tracing?.045:direct?.48:topic?.3:world?Math.min(.52,.22+s*.025):near&&a!==0?.28:.53;
+          const strength=hot?(emphasis?.94:.42):tracing?.045:direct?.48:topic?.3:world?Math.min(.52,.22+s*.025):soft?.52:.28+.42*weight;
           const width=world?(emphasis?topic?1.55:1.9:weak?.9:topic?1:Math.min(2.6,Math.sqrt(s)*.58)):
-            near&&a===0?1.7+s/480:hot?2:1.2;
+            (soft?1.35:.9+1.85*weight)+(hot?.85:0);
           return <g key={i} fill="none" opacity={strength*fade(depth/.44)} className="at-edge"
             data-from={a} data-to={b} data-bend={bend} pointerEvents={world?'none':undefined}
             onClick={()=>{if(!world&&!moved.current)onPair(p.id,q.id);}}>
-            {emphasis&&world&&<>
+            {emphasis&&<>
               <path d={path} stroke="var(--at-field)" strokeWidth={width+4} opacity=".72"/>
               <path d={path} stroke={color} strokeWidth={width+3} opacity=".18"/>
             </>}
@@ -303,7 +315,7 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
               <stop offset="1" stopColor={regionColor(model.groups[q.id].region)}/>
             </linearGradient>}
             <path d={path} stroke={emphasis&&world&&!direct&&!topic?`url(#at-arc-${i})`:color} markerEnd={direct?'url(#at-arrow)':undefined}
-              strokeDasharray={marked||topic?'4 4':weak&&!direct?'1 3.5':undefined} strokeLinecap="round"
+              strokeDasharray={topic||soft?'4 4':weak&&!direct?'1 3.5':undefined} strokeLinecap="round"
               strokeWidth={width}/>
             {!world && <path d={path} stroke="transparent" strokeWidth={10} cursor="pointer">
               <title>{model.short(p.id)} ↔ {model.short(q.id)}</title>
@@ -319,12 +331,13 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           const label=g?g.name:model.short(post);
           const data=!g?model.layers.readings[post]:undefined;
           const value=data&&tone!=='base'?ink(tone,data):null;
-          const color=g?regionColor(g.region):value?.color??(topic?'var(--at-topic)':center?'#1276ad':extension?'#7399bc':marks.has(id)?'#c77225':'#059692');
+          const multi=kind==='group'&&!extension&&!center&&model.layers.strengths[id]?.some(([j,v])=>
+            j!==group&&j<model.groups.length&&v>=Math.max(110,model.layers.groups[group].core[i]*.55));
+          const color=g?regionColor(g.region):value?.color??(topic?'var(--at-topic)':center?'var(--near-spoke)':extension?'var(--at-edge)':multi?'var(--at-ref)':'var(--at-link)');
           const activate=()=>g?onGroup(id):onPost(post);
           const below=r<16||!!topic;
           const textSize=below?clamp(11/z,6,14):clamp(r*1.7/label.length,8,14);
-          const score=near&&i>0?edges[i-1]?.[2]:undefined;
-          const scoreSize=clamp(r*(topic?.32:.42),5,10.5);
+          const endpoint=near&&wire!==undefined&&edges[wire]?.slice(0,2).includes(i);
           const tip=g?model.groupName(id)+' · '+g.members.length+' 帖':(topic?topic.name:model.catalog[post][2])+
             (data&&tone!=='base'?' · '+display(tone,reading(data,tone)):'');
           const neighbor=adjacent.has(id);
@@ -341,6 +354,8 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
             onClick={()=>{if(!moved.current)activate();}}
             onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate();}}} cursor="pointer">
             <circle r={Math.max((world?7:11)/z,r+2)} fill="transparent"/>
+            {near?<NearGlyph r={r} center={center} label={label} score={scores?.get(id)} tags={marks?.get(id)}
+              lit={!!endpoint||hot&&!center||secondary===id&&!center} selected={selected} topic={!!topic} tint={value}/>:<>
             <g pointerEvents="none" color={color}>
               {world&&rim&&<circle r={r*(hot?2.85:1.8)} fill="url(#at-flare)" opacity={hot?1:.43}/>}
               {g?<g transform={`scale(${r})`}>
@@ -348,26 +363,24 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
                 <g key={tone} className={tone==='base'?'at-grains':undefined}>
                   {cloudsByGroup[id]}
                 </g>
-              </g>:topic?<g transform={`rotate(45) scale(${r*.73})`}>
-                <rect x="-1" y="-1" width="2" height="2" rx=".28" fill="var(--at-surface)"/>
-                <rect x="-1" y="-1" width="2" height="2" rx=".28" fill={color}
-                  fillOpacity={hot?.48:.17} stroke={color} strokeWidth=".24"/>
-                <circle r=".43" fill={color}/>
-              </g>:<>
-                <circle r={r} fill={center&&!below?'#115681':below?color:'var(--at-surface)'} strokeDasharray={extension?'3 2':undefined}
-                  fillOpacity={extension?.28:below?value?.opacity??1:1} stroke={color} strokeOpacity={value?.opacity??1} strokeWidth={center||value?2.6:1.45}/>
-                {tone==='base'&&<circle r={r} fill="url(#at-sheen)"/>}
+              </g>:topic?<TopicDiamond r={r} color={color} active={hot||selected}/>:<>
+                {(hot||center||neighbor)&&<circle r={r*1.85} fill="url(#at-flare)" opacity={hot?.68:.32}/>}
+                <circle r={r} fill={center?'url(#at-near-core)':'var(--at-surface)'}/>
+                <circle r={r} fill={color} fillOpacity={center?0:extension?.1:below?value?.opacity??.85:.17}
+                  stroke={color} strokeOpacity={value?.opacity??1} strokeDasharray={extension?'3 3':undefined}
+                  strokeWidth={value?2.4:1.5}/>
+                {!center&&!extension&&<circle r={r} fill="url(#at-sheen)" opacity=".68"/>}
               </>}
-              {world&&rim&&<circle r={r+(selected||hot?4:2.4)} stroke={rimColor} fill="none"
+              {world&&!topic&&rim&&<circle r={r+(selected||hot?4:2.4)} stroke={rimColor} fill="none"
                 strokeWidth={hot?2:1.1} opacity={hot?1:neighbor?.67:.9}/>}
-              {world&&hot&&<circle r={r+7} stroke={rimColor} strokeOpacity=".36" fill="none" strokeWidth="1"/>}
-              {!world&&(selected||hot||secondary===id||center)&&<circle r={r+4} stroke={selected?'#ea9d27':center?'#328fcb':'#18a89b'} fill="none" strokeWidth={selected?3:1.7}/>}
+              {world&&!topic&&hot&&<circle r={r+7} stroke={rimColor} strokeOpacity=".36" fill="none" strokeWidth="1"/>}
+              {!world&&!topic&&(selected||hot||secondary===id||neighbor)&&<circle r={r+(neighbor?2.5:4)} stroke={selected?'var(--at-selection)':color} fill="none" strokeWidth={neighbor?1:2} opacity={neighbor?.65:1}/>}
             </g>
-            {!world&&depth>=0&&(near||!below)&&<text textAnchor="middle" y={below?r+textSize+2:score!==undefined?-r*.14:textSize*.34}
+            {!world&&depth>=0&&!below&&<text textAnchor="middle" y={textSize*.34}
               fontSize={textSize} fontWeight={center||hot?800:600} fill={center&&!below?'white':'var(--ink)'}
               stroke={below?'var(--at-field)':'none'} strokeWidth={below?textSize*.3:0} paintOrder="stroke">{label}</text>}
-            {score!==undefined&&depth>=0&&<text y={below?scoreSize*.35:r*.45} fontSize={scoreSize} textAnchor="middle" fill="var(--muted)">{(score/1000).toFixed(2)}</text>}
             {value&&r>=16&&<circle cx={r*.73} cy={-r*.73} r={5} fill={color} fillOpacity={value.opacity} stroke="var(--at-surface)"/>}
+            </>}
           </g>;
         })}
       </g>

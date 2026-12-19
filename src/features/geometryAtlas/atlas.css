@@ -292,3 +292,7 @@ body:has(.at-wide) {overflow:hidden}
 @media (prefers-reduced-motion:no-preference) {
   .at-world.at-tracing :is(.at-node,.at-world-label,.at-edge) {transition:opacity .17s ease}
 }
+.at-map {--near-spoke:#397fac;--near-focus:#076aaf;--near-shadow:#245277;--near-core-light:#3498c4;--near-core-deep:#113f69}
+.at-dark .at-map {--near-spoke:#77bdf4;--near-focus:#aceaff;--near-shadow:#000;--near-core-light:#287fa9;--near-core-deep:#092b50}
+.at-near-glyph {font-variant-numeric:tabular-nums}
+.at-dark .at-map .at-node:has(.at-near-glyph) {filter:none}
