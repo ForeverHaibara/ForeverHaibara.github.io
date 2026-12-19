@@ -49,6 +49,7 @@
 .at-map svg text {pointer-events:none}
 .at-zoom {position:absolute;bottom:10px;right:10px;gap:1px;border-radius:12px;background:white;padding:3px;border:1px solid var(--line);box-shadow:0 4px 12px #1435580d}
 .at-zoom button {border:0;padding:5px 9px;font-variant-numeric:tabular-nums}
+.at-zoom span {padding:5px 4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .at-foot {padding:9px 16px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
 .at-side {overflow:auto;border-left:1px solid var(--line);min-width:0;padding:20px 21px 32px;overflow-wrap:anywhere;scrollbar-gutter:stable}
 .at-side h2 {font-size:20px;font-weight:750;line-height:1.4}

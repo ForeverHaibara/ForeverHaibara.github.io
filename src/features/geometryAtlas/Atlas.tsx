@@ -32,6 +32,7 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
   const {value:ocr}=useResource(()=>post?.images.length ? readOcr(post.images) : Promise.resolve([]),
     tid+String(!!post));
   const lightbox=useRef<HTMLDialogElement>(null);
+  const backdropPress=useRef<{x:number;y:number;pointerId:number}|null>(null);
   const [zoomed,showImage]=useState(false);
   const [image,setImage]=useState(0);
   const [failed,setFailed]=useState(new Set<string>());
@@ -126,6 +127,24 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
           return next;
         })}>重试</button>}</div>}
       <dialog className="at-gallery" ref={lightbox} onClose={()=>showImage(false)}
+        onPointerDown={e=>{
+          if(backdropPress.current || !e.isPrimary){backdropPress.current=null;return;}
+          const rect=e.currentTarget.getBoundingClientRect();
+          if(e.target===e.currentTarget && (e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom))
+            backdropPress.current={x:e.clientX,y:e.clientY,pointerId:e.pointerId};
+        }}
+        onPointerMove={e=>{
+          const press=backdropPress.current;
+          if(press && (press.pointerId!==e.pointerId || Math.hypot(e.clientX-press.x,e.clientY-press.y)>8))backdropPress.current=null;
+        }}
+        onPointerCancel={()=>{backdropPress.current=null;}}
+        onClick={e=>{
+          const press=backdropPress.current;
+          backdropPress.current=null;
+          const rect=e.currentTarget.getBoundingClientRect();
+          if(press && e.target===e.currentTarget && Math.hypot(e.clientX-press.x,e.clientY-press.y)<=8 &&
+            (e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom))e.currentTarget.close();
+        }}
         onKeyDown={e=>{if(e.key==='ArrowLeft')changePhoto(-1);if(e.key==='ArrowRight')changePhoto(1);}}>
         {zoomed&&<>
           <div className="at-row"><b>{title}</b>

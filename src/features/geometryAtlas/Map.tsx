@@ -390,10 +390,19 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
     <div className="at-zoom">
       <button hidden={!globe} aria-pressed={spin} onClick={()=>setSpin(!spin)}>{spin?'暂停':'自转'}</button>
       <button aria-label="缩小"  onClick={()=>zoom(0.8)}>−</button>
-      <button title="重置位置" onClick={()=>{
+      <button aria-label="重置视图" title="重置视图" onClick={()=>{
         change(origin);
         setPlacements(prev=>({...prev,[cameraKey]:{}}));
-      }}>{Math.round(z*100)}%</button>
+        setSpin(false);
+        if(globe){
+          const p=sphere.find(p=>p.id===select);
+          if(p){
+            const [u,v,q]=p.xyz;
+            rotate([-Math.atan2(u,q),Math.atan2(v,Math.hypot(u,q))]);
+          }else rotate([0,0]);
+        }
+      }}>重置</button>
+      <span aria-label={`缩放 ${Math.round(z*100)}%`}>{Math.round(z*100)}%</span>
       <button aria-label="放大" onClick={()=>zoom(1.25)}>＋</button>
       <button onClick={()=>{
         const p=points.find(v=>v.id===select);
