@@ -132,7 +132,9 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
   const radius=Math.min(w,h)*.45;
   const cloudsByGroup=useMemo(()=>clouds(model,tone),[model,tone]);
   const {x,y,z}=camera;
-  const drag=useRef<{x:number;y:number;base:Camera;angles:Point}|null>(null);
+  const [placements,setPlacements]=useState<Record<string,Record<number,[number,number,number]>>>({});
+  const placed=placements[cameraKey]??{};
+  const drag=useRef<{x:number;y:number;base:Camera;angles:Point;node?:{id:number;x:number;y:number}}|null>(null);
   const moved=useRef(false);
   const [hover,setHover]=useState<number>();
   const [focusId,setFocusId]=useState<number>();
@@ -147,7 +149,7 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
   const orient=(id:number)=>{
     const p=sphere.find(p=>p.id===id);
     if(!p)return;
-    const [u,v,q]=p.xyz;
+    const [u,v,q]=placed[id]??p.xyz;
     rotate([-Math.atan2(u,q),Math.atan2(v,Math.hypot(u,q))]);
   };
   useLayoutEffect(()=>{if(globe)orient(select);},[scene,globe,select,w,h]);
@@ -164,9 +166,12 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
     return ()=>cancelAnimationFrame(frame);
   },[spin,globe,hover,focusId,z]);
   const points=globe?sphere.map(({id,r,xyz})=>{
-    const projected=project(xyz);
+    const projected=project(placed[id]??xyz);
     return {id,...projected,r:r*(.28+.7*fade((projected.depth+.34)/1.27))};
-  }):plane.map(p=>({...p,depth:1}));
+  }):plane.map(p=>{
+    const pos=placed[p.id];
+    return {...p,depth:1,x:pos?pos[0]*w:p.x,y:pos?pos[1]*h:p.y};
+  });
   const order=points.map((p,i)=>({...p,i}));
   if(globe)order.sort((a,b)=>a.depth-b.depth);
   const point=hover===undefined?undefined:points.find(p=>p.id===hover);
@@ -211,7 +216,9 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
     <svg viewBox={`0 0 ${w} ${h}`} aria-label={world?'全局题簇图':near?'近邻关系图':'题簇成员图'} tabIndex={0}
       onPointerDown={e=>{
         moved.current=false;
-        drag.current={x:e.clientX,y:e.clientY,base:camera,angles:angle};
+        const target=(e.target as Element).closest('[data-node-id]');
+        const node=target?points.find(p=>p.id===Number(target.getAttribute('data-node-id'))):undefined;
+        drag.current={x:e.clientX,y:e.clientY,base:camera,angles:angle,node};
         setSpin(false);
         if(e.target===e.currentTarget) e.currentTarget.setPointerCapture(e.pointerId);
       }}
@@ -223,7 +230,21 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           setDragging(true);
           e.currentTarget.setPointerCapture(e.pointerId);
         }
-        if(moved.current&&globe)rotate([d.angles[0]+dx/(radius*z),d.angles[1]-dy/(radius*z)]);
+        if(moved.current&&d.node){
+          const {id}=d.node;
+          const px=d.node.x+dx/d.base.z,py=d.node.y+dy/d.base.z;
+          let position:[number,number,number]=[px/w,py/h,0];
+          if(globe){
+            // Unproject the pointer onto the visible hemisphere, undoing pitch then yaw.
+            const scale=Math.max(radius,Math.hypot(px,py)/.999);
+            const u=px/scale,v=py/scale,q=Math.sqrt(Math.max(0,1-u*u-v*v));
+            const [yaw,pitch]=d.angles;
+            const f=q*Math.cos(pitch)-v*Math.sin(pitch);
+            position=[u*Math.cos(yaw)-f*Math.sin(yaw),v*Math.cos(pitch)+q*Math.sin(pitch),
+              u*Math.sin(yaw)+f*Math.cos(yaw)];
+          }
+          setPlacements(prev=>({...prev,[cameraKey]:{...prev[cameraKey],[id]:position}}));
+        }else if(moved.current&&globe)rotate([d.angles[0]+dx/(radius*z),d.angles[1]-dy/(radius*z)]);
         else if(moved.current) change({...d.base,x:d.base.x+dx,y:d.base.y+dy});
       }}
       onPointerLeave={()=>{drag.current=null;setDragging(false); setHover(undefined);}}
@@ -312,7 +333,7 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           const rimColor=selected?'var(--at-selection)':hot?'var(--at-link)':color;
           return <g key={id} transform={`translate(${px} ${py})`}
             opacity={alpha*(globe?.055+.19*fade(depth+1)+.755*fade(depth/.74):1)} pointerEvents={depth<0?'none':undefined}
-            role="button" tabIndex={depth<0?-1:0} aria-label={tip} className="at-node"
+            role="button" tabIndex={depth<0?-1:0} aria-label={tip} className="at-node" data-node-id={id}
             onFocus={e=>{if(e.currentTarget.matches(':focus-visible'))setFocusId(id);}}
             onBlur={()=>setFocusId(undefined)}
             onPointerEnter={e=>{if(e.pointerType!=='touch')setHover(id);}} onPointerLeave={()=>setHover(undefined)}
@@ -350,14 +371,14 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
         })}
       </g>
       {shown.map(({id,x,y,name,size,focus,topic,depth})=>
-        <text key={`${scene}-${globe}-${drifting}-${id}`} data-caption={world?ids.indexOf(id):undefined} x={x} y={y+size*.34} fontSize={size} fontWeight={focus?800:650}
+        <text key={`${scene}-${globe}-${drifting}-${id}`} data-node-id={id} data-caption={world?ids.indexOf(id):undefined} x={x} y={y+size*.34} fontSize={size} fontWeight={focus?800:650}
           opacity={(globe?fade(depth/(focus?.23:.5)):1)*(tracing&&id!==lit&&!adjacent.has(id)?.14:1)}
           onClick={()=>{if(!moved.current)world&&id>=0?onGroup(id):onPost(world?-id-1:id);}}
           cursor="pointer" textAnchor="middle" className="at-world-label" stroke="var(--at-field)"
           fill={focus?'var(--accent)':topic?'var(--at-topic-text)':size>=13?'var(--ink)':'var(--at-caption)'} strokeWidth={4}
           strokeLinejoin="round" paintOrder="stroke">{name}</text>)}
     </svg>
-    {point&&point.depth>=0&&!dragging&&<div className="at-tip"
+    {point&&point.id!==select&&point.depth>=0&&!dragging&&<div className="at-tip"
       style={world?{left:tipLeft,top:86}:{left:clamp(w/2+point.x*z+x,110,w-110),top:clamp(h/2+point.y*z+y-point.r*z-12,74,h-16)}}>
       {hoverGroup?<><strong>{model.groupName(point.id)}</strong>
         <span>{hoverGroup.members.length} 帖 · {hoverGroup.lines.length} 条边 · 代表帖 {model.short(hoverGroup.members[0])}</span></>:
@@ -369,7 +390,10 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
     <div className="at-zoom">
       <button hidden={!globe} aria-pressed={spin} onClick={()=>setSpin(!spin)}>{spin?'暂停':'自转'}</button>
       <button aria-label="缩小"  onClick={()=>zoom(0.8)}>−</button>
-      <button title="重置位置" onClick={()=>change(origin)}>{Math.round(z*100)}%</button>
+      <button title="重置位置" onClick={()=>{
+        change(origin);
+        setPlacements(prev=>({...prev,[cameraKey]:{}}));
+      }}>{Math.round(z*100)}%</button>
       <button aria-label="放大" onClick={()=>zoom(1.25)}>＋</button>
       <button onClick={()=>{
         const p=points.find(v=>v.id===select);

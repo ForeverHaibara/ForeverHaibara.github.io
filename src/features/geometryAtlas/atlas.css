@@ -280,7 +280,7 @@ body:has(.at-wide) {overflow:hidden}
   --at-glint:color-mix(in srgb,currentColor 23%,white);
   --at-tint:color-mix(in srgb,currentColor 62%,#d3ebff);
 }
-.at-map .at-node:focus-visible {outline:none}
+.at-map svg .at-node:focus {outline:none}
 .at-map .at-node:focus-visible>circle:first-child {stroke:var(--accent);stroke-dasharray:2 3}
 .at-map svg .at-world-label {font-family:'Microsoft YaHei UI',sans-serif}
 .at-map .at-drift {
