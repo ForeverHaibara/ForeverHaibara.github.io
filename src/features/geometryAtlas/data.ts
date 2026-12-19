@@ -1,3 +1,4 @@
+import type { Media } from './imageSources.ts';
 import { emptyLayers, type Layers } from './layers.ts';
 import { fetchGeometryTiebaOcr, fetchGeometryTiebaPosts, normalizeGeometryTiebaImagePath } from '../../services/geometryTiebaService.ts';
 
@@ -10,7 +11,7 @@ export interface Group {
   xy: Point[]; lines: Edge[]; terms: [string, number][];
 }
 export interface Detail {
-  media: (string | null)[];
+  media: (Media | null)[];
   related: [number, string[]][];
   mix: [number[], number[]];
   geo: [number[], number[]];

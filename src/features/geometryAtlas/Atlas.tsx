@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { type Detail, type Kind, type Model, loadAtlas, neighbors, readPost, readOcr } from './data.ts';
 import { MapView } from './Map.tsx';
+import { imageSources, isMirror, isPlaceholder, unpackPhoto } from './imageSources.ts';
 import './atlas.css';
 
 function useResource<T>(load:()=>Promise<T>,key:string):{value?:T;error?:string} {
@@ -35,16 +36,65 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
   const [image,setImage]=useState(0);
   const [failed,setFailed]=useState(new Set<string>());
   const [expanded,setExpanded]=useState(false);
-  const url=detail?.media[image];
+  const media=detail?.media[image];
+  const sources=media ? imageSources(media) : [];
   const [loaded,setLoaded]=useState('');
+  const candidates=sources.filter(src=>!failed.has(src));
+  const url=candidates.includes(loaded) ? loaded : candidates[0];
+  const mirror=candidates.find(isMirror);
+  const [backup,setBackup]=useState<string>();
+  // Keep the timer running across placeholder responses from different Baidu hosts.
+  const pendingMirror=loaded!==url && url!==mirror ? mirror : undefined;
   useEffect(()=>{
-    if(!url || loaded===url || failed.has(url))return;
-    const timer=window.setTimeout(()=>setFailed(prev=>new Set(prev).add(url)),12000);
+    setBackup(undefined);
+    if(!pendingMirror)return;
+    const timer=window.setTimeout(()=>setBackup(pendingMirror),1000);
     return ()=>window.clearTimeout(timer);
-  },[url,loaded,failed]);
+  },[pendingMirror]);
+  const activeMirror=mirror && (url===mirror || backup===pendingMirror && pendingMirror) ? mirror : undefined;
+  const [decoded,setDecoded]=useState<{source:string;objectUrl:string}>();
+  useEffect(()=>{
+    if(!activeMirror)return;
+    const controller=new AbortController();
+    let objectUrl:string|undefined;
+    let live=true;
+    const fail=()=>{
+      if(live)setFailed(prev=>new Set(prev).add(activeMirror));
+    };
+    const timer=window.setTimeout(()=>{controller.abort();fail();},12000);
+    async function download(source:string){
+      const response=await fetch(source,{signal:controller.signal,referrerPolicy:'no-referrer'});
+      if(!response.ok)throw Error('Photo unavailable');
+      const blob=unpackPhoto(await response.arrayBuffer());
+      if(!live)return;
+      objectUrl=URL.createObjectURL(blob);
+      const img=new Image();
+      img.src=objectUrl;
+      await img.decode();
+      if(!live)return;
+      window.clearTimeout(timer);
+      setDecoded({source,objectUrl});
+      setLoaded(source);
+    }
+    download(activeMirror).catch(fail);
+    return ()=>{
+      live=false;
+      controller.abort();
+      window.clearTimeout(timer);
+      if(objectUrl)URL.revokeObjectURL(objectUrl);
+      setDecoded(undefined);
+      setLoaded(prev=>prev===activeMirror?'':prev);
+    };
+  },[activeMirror]);
+  const displayUrl=url && isMirror(url) ? (decoded?.source===url ? decoded.objectUrl : undefined) : url;
+  useEffect(()=>{
+    if(!url || isMirror(url) || loaded===url)return;
+    const timer=window.setTimeout(()=>setFailed(prev=>new Set(prev).add(url)),6000);
+    return ()=>window.clearTimeout(timer);
+  },[url,loaded]);
   const text=post?.text.trim()===post?.title.trim()?'':post?.text.trim();
   const recognition=ocr?.[image]?.trim();
-  const useText=!text || text.length<12 || !!url&&failed.has(url);
+  const useText=!text || text.length<12 || !url;
   const changePhoto=(step:number)=>{
     const total=detail?.media.length??1;
     setImage(i=>(i+step+total)%total);
@@ -59,19 +109,22 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
     {text && <p className="at-summary">{text}</p>}
     {recognition && useText && <p className="at-summary"><b>图片识别</b> {recognition}</p>}
     {detail && detail.media.length>0 && <div className="at-photo">
-      {url&&loaded!==url&&!failed.has(url)&&<a className="at-missing" target="_blank" rel="noreferrer"
+      {url&&loaded!==url&&<a className="at-missing" target="_blank" rel="noreferrer"
         href={'https://tieba.baidu.com/p/'+tid}>正在加载配图 · 去原帖看图 ↗</a>}
-      {url&&!failed.has(url) ? <button className="at-view-photo" aria-label="查看大图"
+      {url ? <button className="at-view-photo" aria-label="查看大图" disabled={loaded!==url}
         onClick={()=>{showImage(true);lightbox.current?.showModal();}}>
-        <img key={url} hidden={loaded!==url} alt={title+' · 配图 '+(image+1)} referrerPolicy="no-referrer" src={url}
+        {displayUrl && <img key={displayUrl} hidden={loaded!==url} alt={title+' · 配图 '+(image+1)} referrerPolicy="no-referrer" src={displayUrl}
           onLoad={({currentTarget:img})=>{
-            // Tieba can return its 238px square logo with HTTP 200.
-            if(img.naturalWidth===238 && img.naturalHeight===238)setFailed(prev=>new Set(prev).add(url));
+            if(isPlaceholder(url,img.naturalWidth,img.naturalHeight))setFailed(prev=>new Set(prev).add(url));
             else setLoaded(url);
-          }} onError={()=>setFailed(prev=>new Set(prev).add(url))}/>
+          }} onError={()=>setFailed(prev=>new Set(prev).add(url))}/>}
       </button> : <div className="at-missing"><a target="_blank" rel="noreferrer"
         href={'https://tieba.baidu.com/p/'+tid}>图片暂不可用，去原帖看图 ↗</a>
-        {url&&<button onClick={()=>setFailed(prev=>{const next=new Set(prev);next.delete(url);return next;})}>重试</button>}</div>}
+        {media&&<button onClick={()=>setFailed(prev=>{
+          const next=new Set(prev);
+          sources.forEach(src=>next.delete(src));
+          return next;
+        })}>重试</button>}</div>}
       <dialog className="at-gallery" ref={lightbox} onClose={()=>showImage(false)}
         onKeyDown={e=>{if(e.key==='ArrowLeft')changePhoto(-1);if(e.key==='ArrowRight')changePhoto(1);}}>
         {zoomed&&<>
@@ -80,9 +133,9 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
               {image+1} / {detail.media.length}<button onClick={()=>changePhoto(1)}>下一张</button></>}
             <button onClick={()=>lightbox.current?.close()}>关闭大图</button>
           </div>
-          {url&&!failed.has(url)&&loaded===url?<a href={url} target="_blank" rel="noreferrer">
-            <img alt={title} referrerPolicy="no-referrer" src={url}/></a>:
-            <p>{url&&!failed.has(url)?'正在加载…':'图片暂不可用'}</p>}
+          {url&&displayUrl&&loaded===url?<a href={displayUrl} target="_blank" rel="noreferrer">
+            <img alt={title} referrerPolicy="no-referrer" src={displayUrl}/></a>:
+            <p>{url?'正在加载…':'图片暂不可用'}</p>}
           {recognition&&<p className="at-summary">图片识别　{recognition}</p>}
         </>}
       </dialog>
