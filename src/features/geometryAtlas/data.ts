@@ -1,3 +1,4 @@
+import { emptyLayers, type Layers } from './layers.ts';
 import { fetchGeometryTiebaOcr, fetchGeometryTiebaPosts, normalizeGeometryTiebaImagePath } from '../../services/geometryTiebaService.ts';
 
 export type Point = [number, number];
@@ -36,16 +37,23 @@ async function request<T>(name: string, m?: Manifest): Promise<T> {
   return JSON.parse(new TextDecoder().decode(raw));
 }
 
-export function createModel(graph: Graph, manifest: Manifest) {
+export function createModel(graph: Graph, manifest: Manifest, layers:Layers=emptyLayers(graph)) {
   const {catalog, terms, groups} = graph;
   const index = new Map(catalog.map(([tid], i) => [tid, i]));
+  const twins=new Map<string,number>();
+  for(const g of groups)twins.set(g.name,1+(twins.get(g.name)??0));
   const membership = new Map<number, number>();
   groups.forEach((g, i) => g.members.forEach(n => membership.set(n, i)));
   const cache = new Map<string, Promise<Record<string,Detail>>>();
   const normalized = catalog.map(([, , title, keys]) =>
     (title + ' ' + keys.map(k => terms[k]).join(' ')).normalize('NFKC').toLowerCase());
   return {
-    ...graph, index, membership,
+    ...graph, index, membership, layers, hasLayers:manifest.schema===2,
+    topics:new Map(layers.topics.map(t=>[t.id,t])),
+    groupName(i:number) {
+      const g=groups[i], [tid,numbers]=catalog[g.members[0]];
+      return g.name+((twins.get(g.name)??0)>1?' · '+(numbers[0]??tid.slice(-5)):'');
+    },
     short: (n: number) => String(catalog[n][1][0] ?? '·' + catalog[n][0].slice(-5)),
     search(query: string) {
       const words = query.normalize('NFKC').toLowerCase().trim().split(/\s+/)
@@ -74,8 +82,10 @@ export type Model = ReturnType<typeof createModel>;
 
 async function init() {
   const manifest = await request<Manifest>('manifest.json');
-  if (manifest.schema !== 1) throw Error('请刷新以使用新版题图');
-  return createModel(await request<Graph>('graph.json', manifest), manifest);
+  if (![1,2].includes(manifest.schema)) throw Error('请刷新以使用新版题图');
+  const [graph,layers]=await Promise.all([request<Graph>('graph.json',manifest),
+    manifest.schema===2 ? request<Layers>('layers.json',manifest) : undefined]);
+  return createModel(graph,manifest,layers);
 }
 let graphPromise: ReturnType<typeof init> | undefined;
 export function loadAtlas() {

@@ -1,3 +1,8 @@
+import { createPortal } from 'react-dom';
+import { useLayoutEffect } from 'react';
+import { type Edge } from './data.ts';
+import { type Tone, tones } from './layers.ts';
+import { ClusterStats, Legend, PostStats } from './Insights.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { type Detail, type Kind, type Model, loadAtlas, neighbors, readPost, readOcr } from './data.ts';
@@ -25,6 +30,8 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
   },tid);
   const {value:ocr}=useResource(()=>post?.images.length ? readOcr(post.images) : Promise.resolve([]),
     tid+String(!!post));
+  const lightbox=useRef<HTMLDialogElement>(null);
+  const [zoomed,showImage]=useState(false);
   const [image,setImage]=useState(0);
   const [failed,setFailed]=useState(new Set<string>());
   const [expanded,setExpanded]=useState(false);
@@ -37,7 +44,11 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
   },[url,loaded,failed]);
   const text=post?.text.trim()===post?.title.trim()?'':post?.text.trim();
   const recognition=ocr?.[image]?.trim();
-  const useText=!text || text.length<12;
+  const useText=!text || text.length<12 || !!url&&failed.has(url);
+  const changePhoto=(step:number)=>{
+    const total=detail?.media.length??1;
+    setImage(i=>(i+step+total)%total);
+  };
   return <>
     <div className="at-heading">
       <h2>{post?.title || title}</h2>
@@ -50,15 +61,31 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
     {detail && detail.media.length>0 && <div className="at-photo">
       {url&&loaded!==url&&!failed.has(url)&&<a className="at-missing" target="_blank" rel="noreferrer"
         href={'https://tieba.baidu.com/p/'+tid}>正在加载配图 · 去原帖看图 ↗</a>}
-      {url&&!failed.has(url) ? <a href={url} target="_blank" rel="noreferrer" title="新窗口查看大图">
+      {url&&!failed.has(url) ? <button className="at-view-photo" aria-label="查看大图"
+        onClick={()=>{showImage(true);lightbox.current?.showModal();}}>
         <img key={url} hidden={loaded!==url} alt={title+' · 配图 '+(image+1)} referrerPolicy="no-referrer" src={url}
           onLoad={({currentTarget:img})=>{
             // Tieba can return its 238px square logo with HTTP 200.
             if(img.naturalWidth===238 && img.naturalHeight===238)setFailed(prev=>new Set(prev).add(url));
             else setLoaded(url);
           }} onError={()=>setFailed(prev=>new Set(prev).add(url))}/>
-      </a> : <a className="at-missing" target="_blank" rel="noreferrer"
-        href={'https://tieba.baidu.com/p/'+tid}>图片暂不可用，去原帖看图 ↗</a>}
+      </button> : <div className="at-missing"><a target="_blank" rel="noreferrer"
+        href={'https://tieba.baidu.com/p/'+tid}>图片暂不可用，去原帖看图 ↗</a>
+        {url&&<button onClick={()=>setFailed(prev=>{const next=new Set(prev);next.delete(url);return next;})}>重试</button>}</div>}
+      <dialog className="at-gallery" ref={lightbox} onClose={()=>showImage(false)}
+        onKeyDown={e=>{if(e.key==='ArrowLeft')changePhoto(-1);if(e.key==='ArrowRight')changePhoto(1);}}>
+        {zoomed&&<>
+          <div className="at-row"><b>{title}</b>
+            {detail.media.length>1&&<><button onClick={()=>changePhoto(-1)}>上一张</button>
+              {image+1} / {detail.media.length}<button onClick={()=>changePhoto(1)}>下一张</button></>}
+            <button onClick={()=>lightbox.current?.close()}>关闭大图</button>
+          </div>
+          {url&&!failed.has(url)&&loaded===url?<a href={url} target="_blank" rel="noreferrer">
+            <img alt={title} referrerPolicy="no-referrer" src={url}/></a>:
+            <p>{url&&!failed.has(url)?'正在加载…':'图片暂不可用'}</p>}
+          {recognition&&<p className="at-summary">图片识别　{recognition}</p>}
+        </>}
+      </dialog>
       {detail.media.length>1 && <div className="at-row">{detail.media.map((_,i)=>
         <button key={i} aria-pressed={image===i} onClick={()=>setImage(i)}>图 {i+1}</button>)}</div>}
     </div>}
@@ -71,31 +98,35 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
 }
 
 function Search({model,onSelect,onGroup}:{model:Model;onSelect:(n:number)=>void;onGroup:(g:number)=>void}) {
+  const [topics,setTopics]=useState(false);
   const [query,setQuery]=useState('');
   const [open,setOpen]=useState(false);
   const [limit,setLimit]=useState(40);
   const result=useMemo(()=>query.trim()?model.search(query):[],[model,query]);
   const groups=model.groups.map((g,i)=>({g,i})).filter(({g})=>g.name.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>b.g.members.length-a.g.members.length);
-  const select=(n:number)=>{setOpen(false);onSelect(n);};
+  const hits=topics?[...model.topics.values()].filter(t=>!query.trim()||result.includes(t.id)||t.name.toLowerCase().includes(query.trim().toLowerCase())).map(t=>t.id):result;
+  const select=(n:number)=>{setOpen(false);setTopics(false);onSelect(n);};
   return <div className="at-search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false);}}>
     <input aria-label="找题" value={query} placeholder="题号、标题、术语或帖子 ID" onFocus={()=>setOpen(true)}
       onClick={()=>setOpen(true)} onChange={e=>{setQuery(e.target.value);setOpen(true);setLimit(40);}}
       onKeyDown={e=>{
         if(e.nativeEvent.isComposing) return;
         if(e.key==='Escape')setOpen(false);
-        if(e.key==='Enter'&&result.length===1)select(result[0]);
+        if(e.key==='Enter'&&hits.length===1)select(hits[0]);
       }}/>
     {query && <button aria-label="清空搜索" onClick={()=>{setQuery('');setOpen(true);}}>×</button>}
     {open && <div className="at-results">
-      {!query.trim() && <div className="at-row">{['Hagge','3903','垂心 中点','X(74)'].map(q=>
+      {model.hasLayers&&<div className="at-row"><button aria-pressed={!topics} onClick={()=>setTopics(false)}>全部</button>
+        <button aria-pressed={topics} onClick={()=>setTopics(true)}>专题帖 · {model.topics.size}</button></div>}
+      {!topics&&!query.trim() && <div className="at-row">{['Hagge','3903','垂心 中点','X(74)'].map(q=>
         <button key={q} onClick={()=>setQuery(q)}>{q}</button>)}</div>}
-      {groups.slice(0,query?4:limit).map(({g,i})=><button key={i} onClick={()=>{setOpen(false);onGroup(i);}}>
+      {!topics&&groups.slice(0,query?4:limit).map(({g,i})=><button key={i} onClick={()=>{setOpen(false);onGroup(i);}}>
         {g.name}<small>题簇 · {g.members.length} 帖</small></button>)}
-      {query.trim() && <small>{result.length} 个帖子</small>}
-      {result.slice(0,limit).map(n=><button key={n} onClick={()=>select(n)}>
-        {model.catalog[n][2]}<small>tid {model.catalog[n][0]}</small></button>)}
-      {(query?result:groups).length>limit && <button onClick={()=>setLimit(limit+80)}>显示更多</button>}
+      {(topics||query.trim()) && <small>{hits.length} 个帖子</small>}
+      {hits.slice(0,limit).map(n=><button key={n} onClick={()=>select(n)}>
+        {model.topics.get(n)?.name??model.catalog[n][2]}<small>tid {model.catalog[n][0]}</small></button>)}
+      {(query||topics?hits:groups).length>limit && <button onClick={()=>setLimit(limit+80)}>显示更多</button>}
     </div>}
   </div>;
 }
@@ -104,63 +135,127 @@ function Explorer({model:m}:{model:Model}) {
   const [params,setParams]=useSearchParams();
   const navigate=useNavigate(), location=useLocation();
   const [wide,setWide]=useState(false);
-  const [marked,setMarked]=useState(true);
+  const [sheet,setSheet]=useState(false);
+  const [dark,setDark]=useState(()=>{try{return localStorage.getItem('atlas.theme')==='dark';}catch{return false;}});
   const [retry,setRetry]=useState(0);
+  const [pin,setPin]=useState<number>();
+  const [words,setWords]=useState<string[]>([]);
+  const [copied,setCopied]=useState(false);
   const panel=useRef<HTMLElement>(null);
+  const scroll=useRef({y:0,height:0});
+  const [pairOpen,setPairOpen]=useState(false);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const slot=useRef<HTMLDivElement>(null);
+  const [host]=useState(()=>document.createElement('div'));
+  const toneKey=params.get('tone')??'base';
+  const tone:Tone=Object.prototype.hasOwnProperty.call(tones,toneKey)?toneKey as Tone:'base';
+  const marked=params.get('labels')!=='off', hubs=params.get('topics')!=='off';
+  const threshold=Number(params.get('cut')??150);
   const fallback=m.groups.find(g=>g.name==='费尔巴哈')?.members[0]??m.groups[0].members[0];
   const requested=params.get('tid'), anchor=requested?m.index.get(requested):undefined;
   const center=anchor??fallback;
   const group=m.membership.get(center);
-  const g=m.groups[group??0];
+  const g=m.groups[group??0],stats=m.layers.groups[group??0];
   const kind:Kind=anchor===undefined?'world':params.get('view')==='near'||group===undefined?'near':
     params.get('view')==='group'?'group':'world';
-  const world=kind==='world', near=kind==='near';
+  const world=kind==='world',near=kind==='near';
+  const globe=!near&&params.get('surface')==='sphere',references=world&&params.get('links')==='refs';
   const mode=params.get('mode')==='geo'?'geo':'mix';
-  const size=Number(params.get('n'));
-  const count=[8,12,18,24].includes(size)?size:12;
+  const size=Number(params.get('n')),count=[8,12,18,24].includes(size)?size:12;
   const tid=(n:number)=>m.catalog[n][0];
   const centerData=useResource(()=>m.detail(tid(center)),tid(center)+'/'+retry);
   const detail=centerData.value;
   const local=useMemo(()=>detail?neighbors(detail,mode,count,marked):null,[detail,mode,count,marked]);
-  const ids=useMemo(()=>world?m.groups.map((_,i)=>i):near?[center,...(local?.ids??[])]:g.members,
-    [m,world,near,center,g,local]);
   const focus=m.index.get(params.get('focus')??'');
-  const selected=focus!==undefined && !world ? focus:center;
-  const other=m.index.get(params.get('other')??'')??center;
-  const compared=other!==selected && !world;
+  const selected=focus!==undefined&&(!world||hubs&&m.topics.has(focus))?focus:center;
+  const topic=m.topics.get(selected);
+  const other=pin??m.index.get(params.get('other')??'')??center;
+  const compared=other!==selected&&(!world||pin!==undefined);
   const current=useResource(()=>m.detail(tid(selected)),tid(selected)+'/'+retry);
   const related=new Map(detail?.related);
   const activeGroup=m.membership.get(selected);
   const scene=world?'world':near?'post'+center:'cluster'+group;
   const shared=compared?m.catalog[selected][3].filter(k=>m.catalog[other][3].includes(k)):[];
-  const [copied,setCopied]=useState(false);
+  const {ids,edges}=useMemo(()=>{
+    if(near)return {ids:[center,...(local?.ids??[])],edges:local?.edges??[]};
+    if(world){
+      const ids=m.groups.map((_,i)=>i);
+      const edges:Edge[]=references?m.layers.refs.map(([a,b,pairs])=>[a,b,pairs.length]):[...m.ties];
+      if(hubs)for(const t of m.layers.topics){
+        if(!t.links.length)continue;
+        const i=ids.push(-1-t.id)-1;
+        for(const [j] of t.links)edges.push([i,j,1]);
+      }
+      return {ids,edges};
+    }
+    const ids=[...g.members],edges=[...g.lines];
+    for(const [id,v,links] of stats.more){
+      if(v<threshold&&id!==focus)continue;
+      const i=ids.push(id)-1;
+      for(const target of links) {
+        const j=g.members.indexOf(target);
+        if(j>=0)edges.push([i,j,0]);
+      }
+    }
+    if(hubs)for(const [id,v] of stats.topics.slice(0,8))if(v>=threshold||id===focus)ids.push(id);
+    return {ids,edges};
+  },[m,world,near,center,g,local,hubs,references,stats,threshold,focus]);
+  const matches=words.length&&!near?new Set(g.members.filter(n=>words.every(k=>m.catalog[n][3].some(i=>m.terms[i]===k)))):undefined;
+  const error=centerData.error||current.error;
+  const list=matches?[...matches]:world?g.members.slice(0,8):near?ids.slice(1):g.members;
+
+  // Keep the same mounted tree, but escape GeometryLayout's transformed ancestor when expanded.
+  useLayoutEffect(()=>{
+    const dock=slot.current!;
+    if(wide)dock.style.minHeight=scroll.current.height+'px';
+    const focus=document.activeElement;
+    (wide?document.body:dock).appendChild(host);
+    if(!wide){
+      dock.style.minHeight='';
+      if(scroll.current.height)window.scrollTo({top:scroll.current.y,behavior:'instant'});
+      scroll.current.height=0;
+    }
+    if(focus instanceof HTMLElement&&host.contains(focus))focus.focus({preventScroll:true});
+  },[host,wide]);
+  useLayoutEffect(()=>()=>host.remove(),[host]);
   useEffect(()=>{
     if(!wide)return;
-    const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setWide(false);};
+    const close=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!host.querySelector('dialog[open]'))setWide(false);};
     window.addEventListener('keydown',close);
     return ()=>window.removeEventListener('keydown',close);
   },[wide]);
+  useEffect(()=>{try{localStorage.setItem('atlas.theme',dark?'dark':'light');}catch{/* session only */}},[dark]);
+  useEffect(()=>{setWords([]);setSheet(false);},[scene]);
   useEffect(()=>{if(panel.current)panel.current.scrollTop=0;},[selected,scene,other]);
   const to=(view:Kind,n:number)=>{
-    const p=new URLSearchParams({view,tid:tid(n)});
-    if(view==='near'){p.set('mode',mode);p.set('n',String(count));}
+    const p=new URLSearchParams(params);
+    p.set('view',view);p.set('tid',tid(n));p.delete('focus');p.delete('other');
     setParams(p,{state:{atlas:true}});
   };
   const preview=(n:number,b=center)=>{
-    if(world){to('group',n);return;}
+    if(world&&!m.topics.has(n)){to('group',n);return;}
     const p=new URLSearchParams(params);
     p.set('focus',tid(n));p.set('other',tid(b));
     setParams(p,{replace:true,state:location.state});
-    if(window.matchMedia('(max-width:820px)').matches) panel.current?.scrollIntoView({block:'nearest'});
+    if(window.matchMedia('(max-width:820px)').matches)setSheet(true);
   };
-  const adjust=(key:string,value:string)=>{
+  const jump=(selector:string)=>{
+    const node=panel.current?.querySelector<HTMLElement>(selector);
+    if(!node)return;
+    setSheet(true);
+    requestAnimationFrame(()=>panel.current?.scrollTo({top:node.offsetTop-40,behavior:'smooth'}));
+  };
+  const layer=(key:string,value:string)=>{
     const p=new URLSearchParams(params);
-    p.set(key,value);p.delete('focus');p.delete('other');
+    p.set(key,value);
+    if(['mode','n','labels'].includes(key)||(key==='topics'&&value==='off'&&topic)){p.delete('focus');p.delete('other');}
     setParams(p,{replace:true,state:location.state});
   };
+  const choose=(id:number)=>{
+    if((!world&&ids.includes(id))||(world&&hubs&&m.topics.get(id)?.links.length)){preview(id);return;}
+    to(m.membership.has(id)?'group':'near',id);
+  };
   const openGroup=(i:number)=>to('group',m.groups[i].members[0]);
-  const error=centerData.error||current.error;
-  const list=world?g.members.slice(0,8):near?ids.slice(1):g.members;
   const share=async()=>{
     try{
       await navigator.clipboard.writeText(window.location.href);
@@ -168,21 +263,26 @@ function Explorer({model:m}:{model:Model}) {
     }catch{window.prompt('复制链接',window.location.href);}
   };
   const visibleMarks=new Set(marked?related.keys():[]);
-  return <section className={'at-root'+(wide?' at-wide':'')} lang="zh-CN">
+  return <div className="at-slot" ref={slot}>{createPortal(
+    <section className={'at-root'+(wide?' at-wide':'')+(dark?' at-dark':'')+(sheet?' at-sheet-open':'')} lang="zh-CN">
     <header className="at-head">
       <div className="at-brand"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <circle cx="18" cy="18" r="15" stroke="#239896" strokeWidth="1.5"/>
         <path d="M4 24L14 3.5 32 24ZM4 24L27 6M14 3.5L18 33" stroke="#166697" strokeWidth="1.7"/>
         <circle cx="14" cy="3.5" r="3" fill="#147e92"/><circle cx="32" cy="24" r="3" fill="#147e92"/>
       </svg><h1>纯几何吧题图</h1></div>
-      <Search model={m} onSelect={n=>to(m.membership.has(n)?'group':'near',n)} onGroup={openGroup}/>
+      <Search model={m} onSelect={choose} onGroup={openGroup}/>
       <div className="at-row">
-        <button aria-pressed={!near} onClick={()=>to('world',g.members[0])}>全局</button>
+        <button aria-pressed={!near} onClick={()=>to('world',group===undefined?fallback:g.members[0])}>全局</button>
         <button aria-pressed={near} onClick={()=>to('near',selected)}>单题近邻</button>
       </div>
       <div className="at-row">
+        <button aria-label="深色主题" title="切换明暗" aria-pressed={dark} onClick={()=>setDark(!dark)}>{dark?'☀':'☾'}</button>
         <button onClick={share}>{copied?'已复制':'分享'}</button>
-        <button onClick={()=>setWide(!wide)}>{wide?'退出放大':'放大视图'}</button>
+        <button onClick={()=>{
+          if(!wide)scroll.current={y:window.scrollY,height:slot.current?.offsetHeight??0};
+          setWide(!wide);
+        }}>{wide?'退出放大':'放大视图'}</button>
       </div>
     </header>
     {requested&&anchor===undefined&&<p role="alert">本版尚未收录这个帖子，已显示全局图。</p>}
@@ -195,30 +295,60 @@ function Explorer({model:m}:{model:Model}) {
           {!world && group!==undefined && <button onClick={()=>to('group',center)}>{g.name} · {g.members.length} 帖</button>}
           {near&&<>
             <strong>中心 {m.short(center)}</strong>
-            <select aria-label="近邻排序" value={mode} onChange={e=>adjust('mode',e.target.value)}>
+            <select aria-label="近邻排序" value={mode} onChange={e=>layer('mode',e.target.value)}>
               <option value="mix">综合近邻</option><option value="geo">构型优先</option>
             </select>
-            <select aria-label="邻点数" value={count} onChange={e=>adjust('n',e.target.value)}>
+            <select aria-label="邻点数" value={count} onChange={e=>layer('n',e.target.value)}>
               {[8,12,18,24].map(n=><option key={n} value={n}>{n} 邻点</option>)}
             </select>
-            <label><input type="checkbox" checked={marked} onChange={e=>{setMarked(e.target.checked);preview(center);}}/> 叠加标注</label>
+            <label><input type="checkbox" checked={marked} onChange={e=>layer('labels',e.target.checked?'on':'off')}/> 叠加标注</label>
           </>}
         </div>
-        <MapView model={m} scene={scene} kind={kind} ids={ids} edges={world?m.ties:near?local?.edges??[]:g.lines}
-          group={group??0} active={selected} secondary={compared?other:undefined} marks={near?visibleMarks:new Set()}
-          onPost={n=>preview(n)} onPair={(a,b)=>preview(b,a)}
+        {m.hasLayers&&<div className="at-controls">
+          <select aria-label="地图着色" value={tone} onChange={e=>layer('tone',e.target.value)}>
+            {Object.entries(tones).map(([k,label])=><option key={k} value={k}>{k==='base'&&!world?'节点类型':label}</option>)}
+          </select>
+          {world&&<select aria-label="全局连线" value={references?'refs':'similar'} onChange={e=>layer('links',e.target.value)}>
+            <option value="similar">相似连线</option><option value="refs">回帖引用</option>
+          </select>}
+          {!world&&!near&&<label className="at-cut">延伸 ≥ {(threshold/1000).toFixed(2)}
+            <input type="range" min="50" max="700" step="25" value={threshold}
+              onChange={e=>layer('cut',e.target.value)} /></label>}
+          {!near&&<button aria-pressed={hubs} onClick={()=>layer('topics',hubs?'off':'on')}>◇ 专题帖</button>}
+          {!near&&<div className="at-toggle">
+            <button aria-pressed={!globe} onClick={()=>layer('surface','plane')}>平面</button>
+            <button aria-pressed={globe} onClick={()=>layer('surface','sphere')}>球面</button>
+          </div>}
+          {near&&<span className="at-note">选中邻题后可固定对照</span>}
+        </div>}
+        <MapView model={m} scene={scene} kind={kind} ids={ids} edges={edges}
+          tone={tone} references={references} globe={globe} matches={world?undefined:matches}
+          group={group??0} active={world&&topic?-1-selected:selected} secondary={compared?other:undefined} marks={near?visibleMarks:new Set()}
+          onPost={n=>preview(n)} onPair={(a,b)=>{setPin(undefined);preview(b,a);}}
           onGroup={i=>i===group?openGroup(i):to('world',m.groups[i].members[0])}/>
-        <div className="at-foot">{world?'点群表示题簇，选中后可展开。拖动画布平移，点击后滚轮缩放。':
+        <Legend tone={tone}/>
+        <div className="at-foot">{globe?'拖动旋转，选择定位可将当前节点转到正面。':world?
+          (references?'箭头指向被提及的题簇。选中题簇显示较弱的引用。':'一点一帖，再次点选题簇可展开。')+(hubs?' 菱形为专题帖。':''):
           near&&ids.length===1?(detail?'当前没有邻题，可换一种排序或搜索其他帖子。':'正在加载邻题…'):
-          near?'蓝色为中心，虚线为标注联系。点邻题预览，点连线对照两端。':'点帖子读题，点连线对照。蓝色为代表帖，金圈为当前选择。'}</div>
+          near?'双环为中心，虚线为标注联系。点邻题预览，点连线对照两端。':'金圈为选中帖，虚圈为延伸帖，菱形为专题帖。点连线对照。'}</div>
       </div>
       <aside className="at-side" ref={panel} aria-label="帖子详情">
-        <div className="at-kicker">{world?g.name+' · 代表帖':compared?'选中帖 · 对照 '+m.short(other):near?'中心帖':'簇内帖子'}</div>
+        <button className="at-handle" aria-expanded={sheet} onClick={()=>setSheet(!sheet)}>{sheet?'收起详情 ↓':'展开详情 ↑'}</button>
+        <nav aria-label="详情定位" className="at-jump">
+          <button onClick={()=>panel.current?.scrollTo({top:0,behavior:'smooth'})}>题面</button>
+          {m.hasLayers&&<button onClick={()=>jump('.at-metrics')}>指标</button>}
+          {!near&&!topic&&<button onClick={()=>jump('.at-cluster')}>题簇</button>}
+          {!!list.length&&(!world||!topic)&&<button onClick={()=>jump('.at-list')}>{near?'邻题':'成员'}</button>}
+          {compared&&<button onClick={()=>{setPairOpen(true);dialog.current?.showModal();}}>对照</button>}
+        </nav>
+        <div className="at-kicker">{topic?'◇ 专题帖 · '+topic.name:world?g.name+' · 代表帖':compared?'选中帖 · 对照 '+m.short(other):near?'中心帖':'簇内帖子'}</div>
         <Document key={selected} model={m} n={selected} detail={current.value}/>
         {error && <p role="alert">{error} <button onClick={()=>setRetry(i=>i+1)}>重试</button></p>}
         <div className="at-row at-actions">
-          {world&&<button className="at-primary" onClick={()=>openGroup(group??0)}>展开题簇 · {g.members.length}</button>}
+          {world&&!topic&&<button className="at-primary" onClick={()=>openGroup(group??0)}>展开题簇 · {g.members.length}</button>}
           {(!near||selected!==center)&&<button className={world?'':'at-primary'} onClick={()=>to('near',selected)}>以此题为中心</button>}
+          <button aria-pressed={pin!==undefined} onClick={()=>setPin(pin===undefined?selected:undefined)}>{pin===undefined?'固定对照':'取消固定 '+m.short(pin)}</button>
+          {compared&&<button className="at-primary" onClick={()=>{setPairOpen(true);dialog.current?.showModal();}}>并排对照</button>}
           {near&&selected!==center&&<button onClick={()=>preview(center)}>回到中心</button>}
           {near&&activeGroup!==undefined&&<button onClick={()=>to('group',selected)}>定位到{m.groups[activeGroup].name}簇</button>}
         </div>
@@ -227,28 +357,37 @@ function Explorer({model:m}:{model:Model}) {
           <p>{[...(current.value?.related.find(([n])=>n===other)?.[1]??[]),...shared.map(k=>m.terms[k])].join(' · ')||'相似线索'}</p>
           <details><summary>对照题 · {m.catalog[other][2]}</summary>
             <Compare model={m} n={other}/></details>
-          <button onClick={()=>preview(other,selected)}>交换两端</button>
+          <button onClick={()=>{setPin(selected);choose(other);}}>交换两端</button>
         </div>}
+        <PostStats m={m} n={selected} group={openGroup} select={choose}/>
+        {!near&&!topic&&<ClusterStats m={m} index={group??0} tone={tone} select={choose} group={openGroup}
+          refs={references} mask={words} toggle={term=>setWords(prev=>!term?[]:prev.includes(term)?prev.filter(t=>t!==term):[...prev,term])}/>}
         {current.value?.related.length ? <details className="at-linked" open={!list.length}>
           <summary>标注与回帖关联 · {current.value.related.length}</summary>
           {current.value.related.map(([n,labels])=><button key={n} onClick={()=>to('near',n)}>
             {m.catalog[n][2]}<small>{labels.join('、')}</small></button>)}
         </details>:null}
-        {!near&&<><h3>{g.name} · 共同线索</h3>
-          <p>{g.terms.map(([term,n])=>term+' '+n).join('　')}</p></>}
-        {!!list.length&&<><h3>{world?'题簇成员':near?'邻题列表':'全部成员'}</h3>
-          <div className="at-list">{list.map(n=><button key={n} aria-pressed={n===selected} onClick={()=>preview(n)}>
+        {matches&&<h3>术语交集 · {matches.size} 帖</h3>}
+        {!!list.length&&(!world||!topic)&&<><h3>{world?'题簇成员':near?'邻题列表':matches?'命中成员':'全部成员'}</h3>
+          <div className="at-list">{list.map(n=><button key={n} aria-pressed={n===selected} onClick={()=>choose(n)}>
             <span>{m.catalog[n][2]}</span>
             <small>{near && marked && related.has(n)?related.get(n)?.join('、'):near?((local?.scores.get(n)??0)/1000).toFixed(2):m.short(n)}</small>
           </button>)}</div></>}
       </aside>
     </div>
+    {compared&&<dialog className="at-dialog" ref={dialog} onClose={()=>setPairOpen(false)}>
+      <div className="at-row"><strong>两题对照　{m.short(other)} ↔ {m.short(selected)}</strong>
+        <button onClick={()=>dialog.current?.close()}>关闭</button></div>
+      <div className="at-columns">{pairOpen&&[other,selected].map((id,i)=><article key={i}><Compare model={m} n={id}/></article>)}</div>
+      <p>{shared.length?'共同术语　'+shared.map(k=>m.terms[k]).join(' · '):'暂无共同术语'}</p>
+    </dialog>}
     <details className="at-about"><summary>如何读图与数据说明 · {m.catalog.length.toLocaleString()} 帖</summary>
+      <p>菱形标记专题帖，未定位的专题仍可通过搜索框中的专题帖筛选找到。回帖引用按帖子对去重。术语层次描述题面用词，不等同于题目难度。</p>
       <p>每个节点以帖子为单位。全局点群大小表示题簇规模，图中距离只用于排布。未入簇的帖子仍可通过题号或标题查找。</p>
       <p>综合近邻结合文字、术语与构型。构型优先更看重术语、标号与结构。分数用于排序，不代表概率。标注和回帖关联可单独叠加，同图不一定同题。</p>
       <p>标题、作者与摘要来自纯几何吧帖子，图片直接从贴吧加载。识别文字可能有误，请以原帖为准。感谢 39532346djc 提供的几何整理资料和各位发帖者。</p>
     </details>
-  </section>;
+  </section>,host)}</div>;
 }
 
 function Compare({model,n}:{model:Model;n:number}) {
