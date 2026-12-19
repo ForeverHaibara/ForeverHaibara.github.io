@@ -17,6 +17,8 @@ import BlogPage from './pages/blog/BlogPage.tsx';
 import BlogPostPage from './pages/blog/BlogPostPage.tsx';
 import BlogLayout from './pages/blog/BlogLayout.tsx';
 
+const GeometryAtlas = React.lazy(() => import('./features/geometryAtlas/Atlas.tsx'));
+
 const AppLayout: React.FC = () => {
   return (
     <div
@@ -62,6 +64,11 @@ const App: React.FC = () => {
         </Route>
         <Route path="geometry" element={<GeometryLayout />}>
           <Route index element={<PureGeometryTiebaSearchPage />} />
+          <Route path="atlas" element={
+            <React.Suspense fallback={<p role="status">正在打开题图…</p>}>
+              <GeometryAtlas />
+            </React.Suspense>
+          } />
         </Route>
         <Route path="geogebra" element={<GeoGebraStudioPage />} />
         <Route path="geogebra/tools/:tool?" element={<GeoGebraToolReferencePage />} />

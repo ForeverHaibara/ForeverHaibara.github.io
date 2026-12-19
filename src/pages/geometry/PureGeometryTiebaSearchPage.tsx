@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   fetchGeometryTiebaOcr,
@@ -454,6 +455,8 @@ const PureGeometryTiebaSearchPage: React.FC = () => {
                               >
                                 {post.title || '(Untitled post)'}
                               </a>
+                              <Link className="ml-2 inline-block text-xs font-semibold text-teal-700 hover:underline"
+                                to={`/geometry/atlas?view=near&tid=${post.tid}`}>看邻题 →</Link>
                               {post.text && (
                                 <p className="text-sm leading-6 text-slate-600">
                                   {post.text.length > 140 ? `${post.text.slice(0, 140)}...` : post.text}

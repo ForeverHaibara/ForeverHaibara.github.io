@@ -19,6 +19,11 @@ const GeometryLayout: React.FC = () => {
                 Pure Geometry Tieba Search
               </NavLink>
             </li>
+            <li>
+              <NavLink to="/geometry/atlas" className={navLinkClasses}>
+                Problem Atlas
+              </NavLink>
+            </li>
           </ul>
         </nav>
         <div className="min-w-0">
