@@ -296,3 +296,9 @@ body:has(.at-wide) {overflow:hidden}
 .at-dark .at-map {--near-spoke:#77bdf4;--near-focus:#aceaff;--near-shadow:#000;--near-core-light:#287fa9;--near-core-deep:#092b50}
 .at-near-glyph {font-variant-numeric:tabular-nums}
 .at-dark .at-map .at-node:has(.at-near-glyph) {filter:none}
+
+.at-shell {--manual-ring:#8c48c7;--node-rim:#071933;--center-fill:#174d87}
+.at-dark .at-shell {--manual-ring:#d3a4ff;--node-rim:#fff;--center-fill:#174577}
+.at-tools .at-manual {max-width:min(210px,48vw);color:var(--manual-ring);font-weight:650}
+.at-sim-scale {display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--muted);padding:5px}
+.at-sim-scale i {width:112px;height:7px;border-radius:6px;background:linear-gradient(90deg,#7796c6,#388bd9,#009da7,#24a66d,#de9220,#dc5046)}

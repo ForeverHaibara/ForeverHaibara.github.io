@@ -194,7 +194,7 @@ function Search({model,onSelect,onGroup}:{model:Model;onSelect:(n:number)=>void;
       {!topics&&!query.trim() && <div className="at-row">{['Hagge','3903','垂心 中点','X(74)'].map(q=>
         <button key={q} onClick={()=>setQuery(q)}>{q}</button>)}</div>}
       {!topics&&groups.slice(0,query?4:limit).map(({g,i})=><button key={i} onClick={()=>{setOpen(false);onGroup(i);}}>
-        {g.name}<small>题簇 · {g.members.length} 帖</small></button>)}
+        {g.name}<small>{g.card?'人工簇':'题簇'} · {g.members.length} 帖</small></button>)}
       {(topics||query.trim()) && <small>{hits.length} 个帖子</small>}
       {hits.slice(0,limit).map(n=><button key={n} onClick={()=>select(n)}>
         {model.topics.get(n)?.name??model.catalog[n][2]}<small>tid {model.catalog[n][0]}</small></button>)}
@@ -226,13 +226,14 @@ function Explorer({model:m}:{model:Model}) {
   const fallback=m.groups.find(g=>g.name==='费尔巴哈')?.members[0]??m.groups[0].members[0];
   const requested=params.get('tid'), anchor=requested?m.index.get(requested):undefined;
   const center=anchor??fallback;
-  const group=m.membership.get(center);
+  const card=m.manual.find(i=>m.groups[i].card===params.get('card')&&m.groups[i].members.includes(center));
+  const group=card??m.membership.get(center);
   const g=m.groups[group??0],stats=m.layers.groups[group??0];
   const kind:Kind=anchor===undefined?'world':params.get('view')==='near'||group===undefined?'near':
     params.get('view')==='group'?'group':'world';
   const world=kind==='world',near=kind==='near';
   const globe=!near&&params.get('surface')==='sphere',references=world&&params.get('links')==='refs';
-  const mode=params.get('mode')==='geo'?'geo':'mix';
+  const mode=params.get('mode')==='geo'?'geo':params.get('mode')==='mix'||!m.manual.length?'mix':'guided';
   const size=Number(params.get('n')),count=[8,12,18,24].includes(size)?size:12;
   const tid=(n:number)=>m.catalog[n][0];
   const centerData=useResource(()=>m.detail(tid(center)),tid(center)+'/'+retry);
@@ -240,7 +241,7 @@ function Explorer({model:m}:{model:Model}) {
   const local=useMemo(()=>detail?neighbors(detail,mode,count,marked):null,[detail,mode,count,marked]);
   const focus=m.index.get(params.get('focus')??'');
   const selected=focus!==undefined&&(!world||hubs&&m.topics.has(focus))?focus:center;
-  const topic=m.topics.get(selected);
+  const topic=world&&g.card&&focus===undefined?undefined:m.topics.get(selected);
   const other=pin??m.index.get(params.get('other')??'')??center;
   const compared=other!==selected&&(!world||pin!==undefined);
   const current=useResource(()=>m.detail(tid(selected)),tid(selected)+'/'+retry);
@@ -305,8 +306,11 @@ function Explorer({model:m}:{model:Model}) {
   useEffect(()=>{try{localStorage.setItem('atlas.theme',dark?'dark':'light');}catch{/* session only */}},[dark]);
   useEffect(()=>{setWords([]);setSheet(false);},[scene]);
   useEffect(()=>{if(panel.current)panel.current.scrollTop=0;},[selected,scene,other]);
-  const to=(view:Kind,n:number)=>{
+  const to=(view:Kind,n:number,target?:number)=>{
+    const context=target===undefined?g:m.groups[target];
     const p=new URLSearchParams(params);
+    if(context.card&&context.members.includes(n))p.set('card',context.card);
+    else p.delete('card');
     p.set('view',view);p.set('tid',tid(n));p.delete('focus');p.delete('other');
     setParams(p,{state:{atlas:true}});
   };
@@ -333,7 +337,7 @@ function Explorer({model:m}:{model:Model}) {
     if((!world&&ids.includes(id))||(world&&hubs&&m.topics.get(id)?.links.length)){preview(id);return;}
     to(m.membership.has(id)?'group':'near',id);
   };
-  const openGroup=(i:number)=>to('group',m.groups[i].members[0]);
+  const openGroup=(i:number)=>to('group',m.groups[i].members[0],i);
   const share=async()=>{
     try{
       await navigator.clipboard.writeText(window.location.href);
@@ -370,28 +374,33 @@ function Explorer({model:m}:{model:Model}) {
           {world?<strong>{m.groups.length} 个题簇 · {m.membership.size.toLocaleString()} 篇核心帖</strong>:
             <button onClick={()=>to('world',group===undefined?fallback:g.members[0])}>全局图</button>}
           {!world && group!==undefined && <button onClick={()=>to('group',center)}>{g.name} · {g.members.length} 帖</button>}
+          {!!m.manual.length&&<select className="at-manual" aria-label="展开人工簇" value={!world&&!near?(card??''):''}
+            onChange={e=>openGroup(Number(e.target.value))}>
+            <option disabled value="">人工簇 · {m.manual.length}</option>
+            {m.manual.map(i=><option key={i} value={i}>{m.groups[i].name} · {m.groups[i].members.length} 帖</option>)}
+          </select>}
           {near&&<>
             <strong>中心 {m.short(center)}</strong>
             <select aria-label="近邻排序" value={mode} onChange={e=>layer('mode',e.target.value)}>
-              <option value="mix">综合近邻</option><option value="geo">构型优先</option>
+              {m.manual.length>0&&<option value="guided">标注增强</option>}<option value="mix">综合近邻</option><option value="geo">构型优先</option>
             </select>
             <select aria-label="邻点数" value={count} onChange={e=>layer('n',e.target.value)}>
               {[8,12,18,24].map(n=><option key={n} value={n}>{n} 邻点</option>)}
             </select>
-            <label><input type="checkbox" checked={marked} onChange={e=>layer('labels',e.target.checked?'on':'off')}/> 叠加标注</label>
+            <label><input type="checkbox" checked={marked} onChange={e=>layer('labels',e.target.checked?'on':'off')}/> 叠加关联帖</label>
           </>}
         </div>
         {m.hasLayers&&<div className="at-controls">
           <select aria-label="地图着色" value={tone} onChange={e=>layer('tone',e.target.value)}>
-            {Object.entries(tones).map(([k,label])=><option key={k} value={k}>{k==='base'&&!world?'节点类型':label}</option>)}
+            {Object.entries(tones).map(([k,label])=><option key={k} value={k}>{k==='base'&&!world?(near?'相似度':'节点类型'):label}</option>)}
           </select>
           {world&&<select aria-label="全局连线" value={references?'refs':'similar'} onChange={e=>layer('links',e.target.value)}>
             <option value="similar">相似连线</option><option value="refs">回帖引用</option>
           </select>}
-          {!world&&!near&&<label className="at-cut">延伸 ≥ {(threshold/1000).toFixed(2)}
+          {!world&&!near&&!g.card&&<label className="at-cut">延伸 ≥ {(threshold/1000).toFixed(2)}
             <input type="range" min="50" max="700" step="25" value={threshold}
               onChange={e=>layer('cut',e.target.value)} /></label>}
-          {!near&&<button aria-pressed={hubs} onClick={()=>layer('topics',hubs?'off':'on')}>◇ 专题帖</button>}
+          {!near&&(world||!g.card)&&<button aria-pressed={hubs} onClick={()=>layer('topics',hubs?'off':'on')}>◇ 专题帖</button>}
           {!near&&<div className="at-toggle">
             <button aria-pressed={!globe} onClick={()=>layer('surface','plane')}>平面</button>
             <button aria-pressed={globe} onClick={()=>layer('surface','sphere')}>球面</button>
@@ -400,22 +409,22 @@ function Explorer({model:m}:{model:Model}) {
         </div>}
         <MapView model={m} scene={scene} kind={kind} ids={ids} edges={edges}
           tone={tone} references={references} globe={globe} matches={world?undefined:matches}
-          group={group??0} active={world&&topic?-1-selected:selected} secondary={compared?other:undefined} marks={near&&marked?local?.labels:undefined} scores={near?local?.scores:undefined}
+          group={group??0} active={world&&topic&&focus!==undefined?-1-selected:selected} secondary={compared?other:undefined} marks={near&&marked?local?.labels:undefined} scores={near?local?.scores:undefined}
           onPost={n=>preview(n)} onPair={(a,b)=>{setPin(undefined);preview(b,a);}}
-          onGroup={i=>i===group?openGroup(i):to('world',m.groups[i].members[0])}/>
-        <Legend tone={tone}/>
+          onGroup={i=>i===group?openGroup(i):to('world',m.groups[i].members[0],i)}/>
+        {near&&tone==='base'?<div className="at-sim-scale">相似度　低 <i/> 高　·　灰色为未评分</div>:<Legend tone={tone}/>}
         <div className="at-foot">{globe?'拖动旋转，选择定位可将当前节点转到正面。':world?
-          (references?'箭头指向被提及的题簇。选中题簇显示较弱的引用。':'一点一帖，再次点选题簇可展开。')+(hubs?' 菱形为专题帖。':''):
+          (references?'箭头指向被提及的题簇。选中题簇显示较弱的引用。':'紫环为人工簇，按共同成员连线。再次点选题簇可展开。')+(hubs?' 菱形为专题帖。':''):
           near&&ids.length===1?(detail?'当前没有邻题，可换一种排序或搜索其他帖子。':'正在加载邻题…'):
-          near?'蓝线连接中心题，青线连接邻题，虚线表示标注。点击连线对照两题。':tone!=='base'?'虚圈为延伸帖，菱形为专题帖。点连线对照。':'蓝色为代表帖，紫色为跨簇帖，虚圈为延伸帖，菱形为专题帖。点连线对照。'}</div>
+          near?'中心连线越粗越相似，青色点线连接邻题，橙色虚线表示关联。点击连线对照两题。':g.card?'人工簇按标注归属收录。连线表示近邻或构型联系，未连线的题目也可点选查看。':tone!=='base'?'虚圈为延伸帖，菱形为专题帖。点连线对照。':'蓝色为代表帖，紫色为跨簇帖，虚圈为延伸帖，菱形为专题帖。点连线对照。'}</div>
       </div>
       <aside className="at-side" ref={panel} aria-label="帖子详情">
         <button className="at-handle" aria-expanded={sheet} onClick={()=>setSheet(!sheet)}>{sheet?'收起详情 ↓':'展开详情 ↑'}</button>
         <nav aria-label="详情定位" className="at-jump">
           <button onClick={()=>panel.current?.scrollTo({top:0,behavior:'smooth'})}>题面</button>
           {m.hasLayers&&<button onClick={()=>jump('.at-metrics')}>指标</button>}
-          {!near&&!topic&&<button onClick={()=>jump('.at-cluster')}>题簇</button>}
-          {!!list.length&&(!world||!topic)&&<button onClick={()=>jump('.at-list')}>{near?'邻题':'成员'}</button>}
+          {!near&&(!topic||!!g.card)&&<button onClick={()=>jump('.at-cluster')}>题簇</button>}
+          {!!list.length&&(!world||!topic||!!g.card)&&<button onClick={()=>jump('.at-list')}>{near?'邻题':'成员'}</button>}
           {compared&&<button onClick={()=>{setPairOpen(true);dialog.current?.showModal();}}>对照</button>}
         </nav>
         <div className="at-kicker">{topic?'◇ 专题帖 · '+topic.name:world?g.name+' · 代表帖':compared?'选中帖 · 对照 '+m.short(other):near?'中心帖':'簇内帖子'}</div>
@@ -427,7 +436,7 @@ function Explorer({model:m}:{model:Model}) {
           <button aria-pressed={pin!==undefined} onClick={()=>setPin(pin===undefined?selected:undefined)}>{pin===undefined?'固定对照':'取消固定 '+m.short(pin)}</button>
           {compared&&<button className="at-primary" onClick={()=>{setPairOpen(true);dialog.current?.showModal();}}>并排对照</button>}
           {near&&selected!==center&&<button onClick={()=>preview(center)}>回到中心</button>}
-          {near&&activeGroup!==undefined&&<button onClick={()=>to('group',selected)}>定位到{m.groups[activeGroup].name}簇</button>}
+          {near&&activeGroup!==undefined&&<button onClick={()=>to('group',selected,activeGroup)}>定位到{m.groups[activeGroup].name}簇</button>}
         </div>
         {compared&&<div className="at-compare">
           <h3>{m.short(selected)} ↔ {m.short(other)}</h3>
@@ -436,8 +445,14 @@ function Explorer({model:m}:{model:Model}) {
             <Compare model={m} n={other}/></details>
           <button onClick={()=>{setPin(selected);choose(other);}}>交换两端</button>
         </div>}
+        <div className="at-row">{m.manual.filter(i=>m.groups[i].members.includes(selected)).map(i=>{
+          const cluster=m.groups[i],grade=cluster.grades?.[cluster.members.indexOf(selected)];
+          return <button key={i} aria-pressed={group===i&&!near} onClick={()=>openGroup(i)}>
+            人工簇 · {cluster.name} · {grade==='3'||grade==='4'?grade+' 分':grade}
+          </button>;
+        })}</div>
         <PostStats m={m} n={selected} group={openGroup} select={choose}/>
-        {!near&&!topic&&<ClusterStats m={m} index={group??0} tone={tone} select={choose} group={openGroup}
+        {!near&&(!topic||!!g.card)&&<ClusterStats m={m} index={group??0} tone={tone} select={choose} group={openGroup}
           refs={references} mask={words} toggle={term=>setWords(prev=>!term?[]:prev.includes(term)?prev.filter(t=>t!==term):[...prev,term])}/>}
         {current.value?.related.length ? <details className="at-linked" open={!list.length}>
           <summary>标注与回帖关联 · {current.value.related.length}</summary>
@@ -445,10 +460,10 @@ function Explorer({model:m}:{model:Model}) {
             {m.catalog[n][2]}<small>{labels.join('、')}</small></button>)}
         </details>:null}
         {matches&&<h3>术语交集 · {matches.size} 帖</h3>}
-        {!!list.length&&(!world||!topic)&&<><h3>{world?'题簇成员':near?'邻题列表':matches?'命中成员':'全部成员'}</h3>
+        {!!list.length&&(!world||!topic||!!g.card)&&<><h3>{world?'题簇成员':near?'邻题列表':matches?'命中成员':'全部成员'}</h3>
           <div className="at-list">{list.map(n=><button key={n} aria-pressed={n===selected} onClick={()=>choose(n)}>
             <span>{m.catalog[n][2]}</span>
-            <small>{near && marked && related.has(n)?related.get(n)?.join('、'):near?((local?.scores.get(n)??0)/1000).toFixed(2):m.short(n)}</small>
+            <small>{near && marked && related.has(n)?related.get(n)?.join('、'):near?((local?.scores.get(n)??0)/1000).toFixed(2):g.card?g.grades?.[g.members.indexOf(n)]?.replace(/^([34])$/,'$1 分'):m.short(n)}</small>
           </button>)}</div></>}
       </aside>
     </div>
@@ -461,7 +476,7 @@ function Explorer({model:m}:{model:Model}) {
     <details className="at-about"><summary>如何读图与数据说明 · {m.catalog.length.toLocaleString()} 帖</summary>
       <p>菱形标记专题帖，未定位的专题仍可通过搜索框中的专题帖筛选找到。回帖引用按帖子对去重。术语层次描述题面用词，不等同于题目难度。</p>
       <p>每个节点以帖子为单位。全局点群大小表示题簇规模，图中距离只用于排布。未入簇的帖子仍可通过题号或标题查找。</p>
-      <p>综合近邻结合文字、术语与构型。构型优先更看重术语、标号与结构。分数用于排序，不代表概率。标注和回帖关联可单独叠加，同图不一定同题。</p>
+      <p>标注增强依据人工构型评级和题对判断调整综合排序。簇内评分表示构型归属，和两题的相似度含义不同。综合近邻结合文字、术语与构型。构型优先更看重术语、标号与结构。分数用于排序，不代表概率。标注和回帖关联可单独叠加，同图不一定同题。</p>
       <p>标题、作者与摘要来自纯几何吧帖子，图片直接从贴吧加载。识别文字可能有误，请以原帖为准。感谢 39532346djc 提供的几何整理资料和各位发帖者。</p>
     </details>
   </section>,host)}</div>;

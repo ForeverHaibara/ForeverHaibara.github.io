@@ -4,15 +4,17 @@ import { fetchGeometryTiebaOcr, fetchGeometryTiebaPosts, normalizeGeometryTiebaI
 
 export type Point = [number, number];
 export type Edge = [number, number, number];
-export type Mode = 'mix' | 'geo';
+export type Mode = 'mix' | 'geo' | 'guided';
 export type Kind = 'world' | 'group' | 'near';
 export interface Group {
+  card?:string; grades?:string[];
   name: string; region: number; point: Point; members: number[];
   xy: Point[]; lines: Edge[]; terms: [string, number][];
 }
 export interface Detail {
   media: (Media | null)[];
   related: [number, string[]][];
+  guided?: [number[], number[]];
   mix: [number[], number[]];
   geo: [number[], number[]];
 }
@@ -45,12 +47,16 @@ export function createModel(graph: Graph, manifest: Manifest, layers:Layers=empt
   const twins=new Map<string,number>();
   for(const g of groups)twins.set(g.name,1+(twins.get(g.name)??0));
   const membership = new Map<number, number>();
-  groups.forEach((g, i) => g.members.forEach(n => membership.set(n, i)));
+  const manual=groups.flatMap((g,i)=>g.card?[i]:[]);
+  groups.forEach((g,i)=>g.members.forEach(n=>{
+    if(!g.card||!membership.has(n))membership.set(n,i);
+  }));
   const cache = new Map<string, Promise<Record<string,Detail>>>();
   const labels = catalog.map(() => new Set<string>());
   for (const [label, ids] of Object.entries(graph.searchTags ?? {})) {
     for (const i of ids) labels[i].add(label);
   }
+  for(const i of manual)for(const n of groups[i].members)labels[n].add(groups[i].name);
   const fold = (s:string) => s.normalize('NFKC').toLowerCase().replace(/[‐‑–—−·]/g, '-');
   const normalized = catalog.map(([, , title, keys], i) => {
     const [, , , , , top, pair, gaps] = layers.readings[i];
@@ -59,7 +65,7 @@ export function createModel(graph: Graph, manifest: Manifest, layers:Layers=empt
     return text.includes('steiner-gergonne') ? text + ' gergonne-steiner' : text;
   });
   return {
-    ...graph, index, membership, layers, hasLayers:manifest.schema===2,
+    ...graph, manual, index, membership, layers, hasLayers:manifest.schema===2,
     topics:new Map(layers.topics.map(t=>[t.id,t])),
     groupName(i:number) {
       const g=groups[i], [tid,numbers]=catalog[g.members[0]];
@@ -121,7 +127,7 @@ export async function readOcr(keys: string[]) {
 }
 
 export function neighbors(detail: Detail, mode: Mode, limit: number, annotated: boolean) {
-  const [flat, pairs] = detail[mode];
+  const [flat, pairs] = detail[mode]??detail.mix;
   const picks: number[] = [];
   const scores = new Map<number, number>();
   for (let i = 0; i < flat.length; i += 2) {

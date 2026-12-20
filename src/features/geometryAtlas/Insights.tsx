@@ -18,7 +18,7 @@ export function PostStats({m,n,select,group}:Actions&{n:number}) {
   const topic=m.topics.get(n);
   const strength=strengths[n];
   const home=m.membership.get(n);
-  const score=home===undefined?undefined:m.layers.groups[home].core[m.groups[home].members.indexOf(n)];
+  const score=home===undefined||m.groups[home].card?undefined:m.layers.groups[home].core[m.groups[home].members.indexOf(n)];
   return <>
     <div className="at-metrics">
       <span title={hints.level}>术语层次<b>{display('level',level)}</b></span>
@@ -76,7 +76,7 @@ export function ClusterStats({m,index,tone,select,group,mask,toggle,refs}:Action
       aria-pressed={mask.includes(term)}>{term} {count}</button>)}
       {mask.length>0&&<button onClick={()=>toggle('')}>清除交集</button>}
     </div>
-    <p className="at-note">点选术语筛选同时命中的成员。簇内权重占比 {stats.share}%</p>
+    <p className="at-note">点选术语筛选同时命中的成员。{g.card?'人工簇收录专题入口、代表、下位例及 3–4 分成员。':'簇内权重占比 '+stats.share+'%'}</p>
     {!!stats.topics.length&&<details className="at-linked"><summary>相关专题帖 · {stats.topics.length}</summary>
       {stats.topics.map(([id,v])=><button key={id} onClick={()=>select(id)}>◇ {m.topics.get(id)?.name}<small>{(v/1000).toFixed(2)}</small></button>)}
     </details>}
@@ -86,7 +86,7 @@ export function ClusterStats({m,index,tone,select,group,mask,toggle,refs}:Action
         <div className="at-row">{pairs.map(([i,j])=><button key={i+'-'+j} onClick={()=>select(i)}>{m.short(i)} → {m.short(j)}</button>)}</div>
       </div>)}
     </details>:!!connections.length&&<details className="at-linked"><summary>相邻题簇 · {connections.length}</summary>
-      {connections.map(([a,b,w])=>{const j=a===index?b:a;return <button key={j} onClick={()=>group(j)}>{m.groupName(j)}<small>{w} 条跨簇边</small></button>;})}
+      {connections.map(([a,b,w])=>{const j=a===index?b:a;return <button key={j} onClick={()=>group(j)}>{m.groupName(j)}<small>{w} {g.card||m.groups[j].card?'篇共同成员':'条跨簇边'}</small></button>;})}
     </details>}
   </section>;
 }

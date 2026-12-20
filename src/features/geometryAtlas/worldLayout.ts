@@ -16,7 +16,7 @@ export function worldLayout(model:Model,ids:number[],w:number,h:number){
   const scale=Math.min(1.55,Math.sqrt(w*h/520000));
   let isolated=0;
   const groups=model.groups.map((g,id)=>{
-    const r=Math.max(2.1,1.13*g.members.length**.708*scale);
+    const r=Math.max(g.card?6:2.1,1.13*g.members.length**.708*scale);
     if(g.region<0){
       const angle=isolated++*2.4;
       const orbit=.46+.025*Math.sin(id*11);

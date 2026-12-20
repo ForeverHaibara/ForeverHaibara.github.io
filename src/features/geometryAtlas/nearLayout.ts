@@ -32,6 +32,14 @@ export function nearLayout(ids:number[],edges:Edge[],w:number,h:number){
       n.dx=n.dy=0;
     }
   }
+  // Keep the spring ordering, but separate spokes that would hide behind a closer node.
+  const ring=nodes.slice(1).sort((a,b)=>Math.atan2(a.y,a.x)-Math.atan2(b.y,b.x));
+  ring.forEach((n,i)=>{
+    const angle=-Math.PI+2*Math.PI*(i+.5)/ring.length;
+    const d=Math.max(Math.hypot(n.x,n.y),Math.min(w,h)*.29);
+    n.x=Math.cos(angle)*Math.min(w*.41,d*Math.sqrt(w/h));
+    n.y=Math.sin(angle)*Math.min(h*.40,d);
+  });
   // Separate remaining overlaps and leave room for the zoom controls.
   for(let step=0;step<60;step++){
     for(let i=1;i<nodes.length;i++){
@@ -51,8 +59,13 @@ export function nearLayout(ids:number[],edges:Edge[],w:number,h:number){
   return nodes;
 }
 
+export function nearPath(points:Pick<ScreenNode,'x'|'y'>[],a:number,b:number){
+  const p=points[a],q=points[b];
+  return 'M'+p.x+' '+p.y+'L'+q.x+' '+q.y;
+}
+
 // Prefer a light bend, routing longer links around intervening glyphs.
-export function nearPath(points:ScreenNode[],a:number,b:number){
+export function groupPath(points:ScreenNode[],a:number,b:number){
   const p=points[a],q=points[b],dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy);
   const sign=(a+b)%2?1:-1;
   let best=0,cost=Infinity;

@@ -1,5 +1,5 @@
 import { NearGlyph, NearLinks, NearPaint, TopicDiamond } from './NearGraph.tsx';
-import { nearLayout, nearPath } from './nearLayout.ts';
+import { nearLayout, groupPath } from './nearLayout.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { display, ink, reading, tones, type Tone } from './layers.ts';
 import type { Edge, Kind, Model, Point } from './data.ts';
@@ -292,7 +292,7 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           if(weak&&!hot)return null;
           const direct=world&&references&&!topic;
           const bend=direct?.23:topic?.18:world?(a%2?1:-1)*(.155+.048*(i%3)):.055;
-          const path=!world&&!globe?nearPath(points,a,b):arc(p,q,globe?radius:0,bend);
+          const path=!world&&!globe?groupPath(points,a,b):arc(p,q,globe?radius:0,bend);
           if(!path)return null;
           const cross=world&&!topic&&model.groups[p.id].region!==model.groups[q.id].region;
           const color=direct?'var(--at-ref)':topic||thematic?'var(--at-topic)':hot?'var(--at-link)':
@@ -338,7 +338,7 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           const below=r<16||!!topic;
           const textSize=below?clamp(11/z,6,14):clamp(r*1.7/label.length,8,14);
           const endpoint=near&&wire!==undefined&&edges[wire]?.slice(0,2).includes(i);
-          const tip=g?model.groupName(id)+' · '+g.members.length+' 帖':(topic?topic.name:model.catalog[post][2])+
+          const tip=g?(g.card?'人工簇 · ':'')+model.groupName(id)+' · '+g.members.length+' 帖':(topic?topic.name:model.catalog[post][2])+
             (data&&tone!=='base'?' · '+display(tone,reading(data,tone)):'');
           const neighbor=adjacent.has(id);
           const muted=matches&&!matches.has(id);
@@ -360,6 +360,7 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
               {world&&rim&&<circle r={r*(hot?2.85:1.8)} fill="url(#at-flare)" opacity={hot?1:.43}/>}
               {g?<g transform={`scale(${r})`}>
                 <circle r={tone==='base'?2.24:1.45} fill={`url(#at-haze${g.region})`} opacity={tone==='base'?'var(--at-mist)':.28}/>
+                {g.card&&<circle r="1.12" fill="none" stroke="var(--manual-ring)" strokeWidth={1.8/(r*z)} />}
                 <g key={tone} className={tone==='base'?'at-grains':undefined}>
                   {cloudsByGroup[id]}
                 </g>

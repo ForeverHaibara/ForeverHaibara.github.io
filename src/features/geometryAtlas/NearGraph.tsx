@@ -13,7 +13,7 @@ export function NearLinks({points,edges,model,marks,lit,secondary,active,wire,on
     const pair=(p.id===active&&q.id===secondary)||(q.id===active&&p.id===secondary);
     const hot=wire!==undefined?wire===i:tracing&&(p.id===lit||q.id===lit);
     const color=tags?'var(--at-topic)':center?'var(--near-spoke)':'var(--at-link)';
-    const width=tags?2.6:center?1.15+2.7*s/1000:1.4;
+    const width=center?1.1+3.6*s/1000:1.15;
     const opacity=hot?1:tracing?.14:tags?.85:center?.39+.52*s/1000:.52;
     const path=nearPath(points,a,b);
     const hint=[model.short(p.id)+' ↔ '+model.short(q.id),...(tags??[]),
@@ -25,7 +25,7 @@ export function NearLinks({points,edges,model,marks,lit,secondary,active,wire,on
         <title>{hint}</title>
         {hot&&<path d={path} stroke={color} strokeWidth={width+6} opacity=".16"/>}
         <path d={path} stroke={hot&&!tags?'var(--near-focus)':color} strokeWidth={width+(hot?1:0)}
-          strokeDasharray={tags?'7 5':undefined}/>
+          strokeDasharray={tags?'7 5':center?undefined:'2 5'}/>
         <path d={path} stroke="transparent" strokeWidth={12}/>
       </g>};
   });
@@ -43,17 +43,6 @@ export function NearPaint(){
       <stop offset=".54" stopColor="white" stopOpacity=".05"/>
       <stop offset="1" stopColor="var(--at-topic)" stopOpacity=".32"/>
     </linearGradient>
-    <radialGradient id="at-near-rim" cx=".39" cy=".33" r=".7">
-      <stop stopColor="white" stopOpacity=".2"/>
-      <stop offset=".62" stopColor="white" stopOpacity="0"/>
-      <stop offset="1" stopColor="var(--near-shadow)" stopOpacity=".19"/>
-    </radialGradient>
-    <pattern id="at-near-dots" width="5" height="5" patternUnits="userSpaceOnUse">
-      <circle cx="2.5" cy="2.5" r=".78" fill="var(--at-link)"/>
-    </pattern>
-    <pattern id="at-near-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
-      <path d="M2 0V5" stroke="var(--at-topic)" strokeWidth="1.3"/>
-    </pattern>
   </>;
 }
 
@@ -76,11 +65,20 @@ export function TopicDiamond({r,color,active,filled=false,children}:{
   </g>;
 }
 
+export function similarityColor(score:number){
+  if(score<200)return '#7796c6';
+  if(score<300)return '#388bd9';
+  if(score<400)return '#009da7';
+  if(score<550)return '#24a66d';
+  if(score<700)return '#de9220';
+  return '#dc5046';
+}
+
 export function NearGlyph({r,center,label,score,tags,lit,selected,topic,tint}:{
   r:number;center:boolean;label:string;score?:number;tags?:string[];lit:boolean;
   selected:boolean;topic:boolean;tint:{color:string;opacity:number}|null;
 }){
-  const color=tint?.color??(tags?'var(--at-topic)':center?'var(--near-spoke)':'var(--at-link)');
+  const color=tint?.color??(score===undefined?'#8795a4':similarityColor(score));
   const size=Math.min(center?19:16,r*.56,r*2.42/label.length);
   const relation=(tags?.find(t=>t!=='关联标注')??tags?.[0])?.split(' · ').pop();
   const sub=center?'中心':score!==undefined?(score/1000).toFixed(2):'标注';
@@ -92,26 +90,16 @@ export function NearGlyph({r,center,label,score,tags,lit,selected,topic,tint}:{
     <text y={r*.44} fontSize={Math.min(small,r*1.08/(caption.length*(caption===sub?.62:1)))} fontWeight="600" fill={center?'#dcf5ff':'var(--at-topic-text)'}>{caption}</text>
   </TopicDiamond>;
   if(center)return <g pointerEvents="none" textAnchor="middle" className="at-near-glyph">
-    <circle r={r*1.62} fill="url(#at-flare)" opacity=".44"/>
-    <circle r={r} fill="url(#at-near-core)" stroke={tint?.color??'var(--at-surface)'} strokeWidth={tint?2.5:1.5}/>
+    <circle r={r} fill="var(--center-fill)" stroke="var(--node-rim)" strokeWidth={2.5}/>
     <text y={r*.05} fontSize={size} fontWeight="750" fill="white">{label}</text>
     <text y={r*.51} fontSize={Math.min(11,r*.33)} fill="#d1efff" letterSpacing=".12em">中心</text>
   </g>;
   return <g pointerEvents="none" textAnchor="middle" className="at-near-glyph">
-    {lit&&<circle r={r*1.52} fill="url(#at-flare)" opacity=".5"/>}
-    <circle cy="2" r={r+1} fill="var(--near-shadow)" opacity=".11"/>
-    {(lit||selected)&&<circle r={r+4} fill="none" stroke={selected?'var(--at-selection)':lit?'var(--near-focus)':color} strokeWidth={lit?2:1.4}/>}
-    <circle r={r} fill="var(--at-surface)" stroke={color} strokeWidth={lit?2.6:1.7}/>
-    <circle r={r-1} fill={color} opacity={tags?.15:.035+.22*(score??0)/1000}/>
-    <circle r={r-1} fill="url(#at-near-rim)" opacity=".8"/>
-      <circle r={r*.88} fill="none" stroke={tags?'url(#at-near-hatch)':'url(#at-near-dots)'}
-        strokeWidth={r*.19} opacity={tint?.16:.45}/>
-      <circle r={r*.78} fill="none" stroke={color} strokeWidth=".65" opacity=".24"/>
-    <path d={`M ${-r*.82} ${-r*.46} A ${r*.94} ${r*.94} 0 0 1 ${r*.28} ${-r*.9}`}
-      stroke="white" fill="none" strokeLinecap="round" strokeWidth="1.25" opacity=".73"/>
+    {(lit||selected)&&<circle r={r+4} fill="none" stroke={selected?'var(--at-selection)':'var(--near-focus)'} strokeWidth={2}/>}
+    <circle r={r} fill={`color-mix(in srgb, ${color} ${tint?32*tint.opacity:29}%, var(--at-surface))`}
+      stroke={`color-mix(in srgb, ${color} 55%, var(--node-rim))`} strokeWidth={lit?3:2}/>
     <text y={extra?-r*.29:-r*.09} fill={center?'white':'var(--ink)'} fontWeight={750} fontSize={size}>{label}</text>
     <text y={extra?r*.14:r*.48} fill={center?'#daefff':'var(--muted)'} fontSize={small} fontWeight={600}>{caption}</text>
     {extra&&<text y={r*.61} fill="var(--at-topic-text)" fontWeight={600} fontSize={Math.min(10,r*1.21/relation.length)}>{relation}</text>}
-    {tint&&<circle cx={r*.71} cy={-r*.71} r={4.5} fill={color} fillOpacity={tint.opacity} stroke="var(--at-surface)"/>}
   </g>;
 }
