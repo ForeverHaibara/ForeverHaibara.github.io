@@ -4,19 +4,20 @@ import type { ScreenNode } from './projection.ts';
 type Box = {x:number;y:number;rx:number;ry:number};
 
 export function captions(points:ScreenNode[],model:Model,world:boolean,lit:number,selected:number,
-  w:number,h:number,camera:{x:number;y:number;z:number},globe:boolean,matches?:Set<number>,adjacent=new Set<number>(),tracing=false,tipLeft?:number){
+  w:number,h:number,camera:{x:number;y:number;z:number},globe:boolean,matches?:Set<number>,adjacent=new Set<number>(),tracing=false,tipLeft?:number,allowed?:Set<number>){
   const {x,y,z}=camera;
   const visible=points.filter(p=>p.depth>=0).map(p=>({
     ...p,x:w/2+x+p.x*z,y:h/2+y+p.y*z,r:p.r*z,
     priority:(p.id===lit?2000:adjacent.has(p.id)?tracing?1500:4:p.id===selected?1000:0)+p.r*(.6+.4*p.depth)
   })).filter(p=>p.x+p.r>=0&&p.x-p.r<=w&&p.y+p.r>=0&&p.y-p.r<=h);
   visible.sort((a,b)=>b.priority-a.priority);
-  const used:Box[]=[{x:w-(globe?110:85),y:h-23,rx:globe?110:85,ry:25}];
+  const used:Box[]=[{x:w-(globe?136:106),y:h-23,rx:globe?136:106,ry:25}];
   if(world&&!globe)used.push({x:22,y:h-22,rx:22,ry:22});
   if(tipLeft!==undefined)used.push({x:tipLeft,y:48,rx:110,ry:39});
   const names=new Set<string>();
   const labels=[];
   for(const p of visible){
+    if(allowed&&!allowed.has(p.id))continue;
     const focus=p.id===lit||!tracing&&p.id===selected;
     const linked=adjacent.has(p.id);
     const post=world?-1-p.id:p.id;
@@ -40,9 +41,10 @@ export function captions(points:ScreenNode[],model:Model,world:boolean,lit:numbe
         used.some(b=>Math.abs(cx-b.x)<rx+b.rx+4&&Math.abs(cy-b.y)<ry+b.ry+3))continue;
       let penalty=0;
       for(const q of visible){
-        if(p===q||tracing&&linked&&!adjacent.has(q.id)&&q.id!==lit)continue;
+        if(p===q||!allowed&&tracing&&linked&&!adjacent.has(q.id)&&q.id!==lit)continue;
         const dx=Math.max(0,Math.abs(q.x-cx)-rx),dy=Math.max(0,Math.abs(q.y-cy)-ry);
         if(dx*dx+dy*dy<(q.r+1)**2){
+          if(allowed&&q.id<0){penalty=Infinity;break;}
           penalty+=(q.r+1-Math.hypot(dx,dy))**2;
           if(penalty>tolerance||penalty>=cost)break;
         }

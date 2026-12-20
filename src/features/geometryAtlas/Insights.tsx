@@ -63,7 +63,7 @@ export function ClusterStats({m,index,tone,select,group,mask,toggle,refs}:Action
   const citations=m.layers.refs.filter(([a,b])=>a===index||b===index);
   const connections=m.ties.filter(([a,b])=>a===index||b===index).sort((a,b)=>b[2]-a[2]);
   return <section className="at-cluster">
-    <h3>{g.name} <small> · {stats.tier} · {g.members.length} 帖 · {g.lines.length} 条簇内边</small></h3>
+    <h3>{g.name} <small> · {stats.tier} · {g.members.length} 帖 · {g.lines.length} 条{g.manual?'核心及入口间的联系':'簇内边'}</small></h3>
     {tone!=='base'&&<div className="at-report">
       <b>{tones[tone]} · {tone==='evidence'?'多词线索 '+ranked.filter(x=>x.v===3).length+' 帖':
         tone==='gap'?ranked.length+' 帖有线索':'中位数 '+display(tone,mid)}</b>

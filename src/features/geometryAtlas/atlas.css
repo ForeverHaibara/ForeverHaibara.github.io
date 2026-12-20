@@ -252,7 +252,7 @@ body:has(.at-wide) {overflow:hidden}
   .at-side .at-handle {z-index:3}
 }
 
-.at-map {
+:is(.at-map,.at-branch-key) {
   --at-water:#378eb6; --at-link:#078c88; --at-edge:#769aba;
   --at-mist:.64; --at-topic-text:#995210;
   --at-zone-0:#086fc1; --at-zone-1:#008476; --at-zone-2:#7547be; --at-zone-3:#c05628;
@@ -260,7 +260,7 @@ body:has(.at-wide) {overflow:hidden}
   --at-selection:#d4871c; --at-caption:#355670; --at-topic:#bf6d14;
   background:radial-gradient(ellipse at 46% 40%,#ffffff,#f2f8fc 74%,#eaf3fa);
 }
-.at-dark .at-map {
+.at-dark :is(.at-map,.at-branch-key) {
   --at-water:#75bcdf; --at-mist:.86; --at-edge:#92b8d9;
   --at-topic:#e49a4c; --at-topic-text:#ffbd7a;
   --at-zone-0:#50b0fa; --at-zone-1:#27c7ac; --at-zone-2:#b397ff; --at-zone-3:#f5a074;
@@ -302,3 +302,21 @@ body:has(.at-wide) {overflow:hidden}
 .at-tools .at-manual {max-width:min(210px,48vw);color:var(--manual-ring);font-weight:650}
 .at-sim-scale {display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--muted);padding:5px}
 .at-sim-scale i {width:112px;height:7px;border-radius:6px;background:linear-gradient(90deg,#7796c6,#388bd9,#009da7,#24a66d,#de9220,#dc5046)}
+
+.at-map,.at-branch-key {--at-zone-7:#91701a;--at-zone-8:#08778a;--at-zone-9:#964763}
+.at-dark :is(.at-map,.at-branch-key) {--at-zone-7:#f0ce6b;--at-zone-8:#67d6e4;--at-zone-9:#e49791}
+.at-controls .at-branch {max-width:152px}
+.at-branch-key {display:flex;flex-wrap:wrap;gap:3px;padding:5px 9px;align-items:center;color:var(--muted);font-size:12px}
+.at-branch-key button {display:flex;align-items:center;gap:4px;padding:2px 5px;border-color:transparent;background:transparent;font-size:12px}
+.at-branch-key i {width:9px;height:9px;border-radius:50%}
+.at-branch-key button:disabled {opacity:.35;cursor:default}
+.at-branch-key span {margin-left:auto}
+.at-manual-edge:hover {opacity:1}
+.at-manual-edge:hover path:first-of-type {stroke-width:3}
+@media(max-width:820px){
+  .at-root:not(.at-wide) .at-shell:has(.at-branch-key) {min-height:710px}
+  .at-root:not(.at-wide,.at-sheet-open) .at-shell:has(.at-branch-key) .at-side {height:24%}
+  .at-controls .at-branch {max-width:109px}
+  .at-branch-key {gap:1px;padding:3px 6px}
+  .at-branch-key button {padding:2px 4px}
+}

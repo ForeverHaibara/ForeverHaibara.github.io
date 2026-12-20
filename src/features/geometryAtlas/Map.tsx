@@ -1,3 +1,5 @@
+import { ManualLinks } from './ManualLinks.tsx';
+import { CONCEPT, branchColor, branchOf, manualLayout, role, type ManualGraph } from './manual.ts';
 import { NearGlyph, NearLinks, NearPaint, TopicDiamond } from './NearGraph.tsx';
 import { nearLayout, groupPath } from './nearLayout.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +16,7 @@ const origin = {x:0,y:0,z:1};
 const clamp = (v:number,a:number,b:number) => Math.min(b,Math.max(a,v));
 
 interface Props {
+  manual?:ManualGraph; branch:number; expanded:boolean; projections:number;
   model:Model; scene:string; kind:Kind; ids:number[]; edges:Edge[]; group:number;
   tone:Tone; globe:boolean; references:boolean; matches?:Set<number>;
   active:number; secondary?:number; marks?:Map<number,string[]>; scores?:Map<number,number>; onPost:(n:number)=>void;
@@ -24,6 +27,7 @@ function position(model:Model, kind:Kind, ids:number[], group:number, w:number,h
   if(kind==='world')return worldLayout(model,ids,w,h);
 
   const cluster=model.groups[group], stats=model.layers.groups[group];
+  if(cluster.manual)return manualLayout(cluster,cluster.manual,ids,w,h);
   const means=[0,1].map(k=>cluster.xy.reduce((sum,p)=>sum+p[k],0)/Math.max(1,cluster.xy.length));
   const compressed = Math.min(1.25,Math.sqrt(w*h/520000));
   const points = ids.map((id,i) => {
@@ -81,6 +85,7 @@ function clouds(m:Model,t:Tone) {
       let key=variant===0?'var(--at-glint):.94:1.07':
         variant===1||x+y<-.75?'var(--at-tint):.91:1.29':
         variant===2?'currentColor:.64:1.06':'currentColor:1:1.54';
+      if(g.manual)key=branchColor(branchOf(g.manual,n))+':1:1.55';
       if(t!=='base'){
         const {color,opacity}=ink(t,m.layers.readings[n]);
         key=color+':'+opacity+':1.53';
@@ -121,7 +126,7 @@ function Lighting(){
   </>;
 }
 
-export function MapView({model,scene,tone,globe,references,matches,kind,ids,edges,group,active,secondary,marks,scores,onPost,onPair,onGroup}:Props) {
+export function MapView({manual,branch,expanded,projections,model,scene,tone,globe,references,matches,kind,ids,edges,group,active,secondary,marks,scores,onPost,onPair,onGroup}:Props) {
   const root = useRef<HTMLDivElement>(null);
   const [size,setSize]=useState<Point>([860,540]);
   const [w,h]=size, world=kind==='world', near=kind==='near';
@@ -185,10 +190,11 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
   const tracing=!near&&!dragging&&(point!==undefined||focusId!==undefined);
   const lit=dragging?select:point?.id??focusId??select;
   const adjacent=new Set<number>();
+  if(manual&&lit===CONCEPT)ids.forEach(n=>adjacent.add(n));
   if(!near)for(const [a,b,s] of edges){
     const p=ids[a],q=ids[b];
     if(p!==lit&&q!==lit)continue;
-    if(!world||tracing||(p<0||q<0?s>=370:references||s>=3))adjacent.add(p===lit?q:p);
+    if(!world||tracing||(p<0||q<0?s>=370:references||s>=3||model.groups[p].card||model.groups[q].card))adjacent.add(p===lit?q:p);
   }
   const drifting=world&&!globe&&!reduced;
   const paused=still||tracing||dragging;
@@ -217,8 +223,18 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
     el.addEventListener('wheel',wheel,{passive:false});
     return ()=>el.removeEventListener('wheel',wheel);
   });
-  const tipLeft=world&&point?(point.x*z+x>0?116:w-116):undefined;
-  const shown=near?[]:captions(points,model,world,lit,select,w,h,camera,globe,matches,adjacent,tracing,tipLeft);
+  const tipLeft=(world||manual)&&point&&point.id!==select&&(!manual||point.id!==CONCEPT)?(point.x*z+x>0?116:w-116):undefined;
+  // Keep both endpoints readable when isolating a branch.
+  const across=new Set<number>();
+  if(manual&&branch>=0&&!tracing)edges.forEach(([a,b],i)=>{
+    const from=manual.branches[a]===branch,to=manual.branches[b]===branch;
+    if(manual.kinds[i]==='weak'&&!expanded&&ids[from?a:b]!==lit)return;
+    if(from!==to)across.add(ids[from?b:a]);
+  });
+  const subdued=(id:number)=>!!manual&&branch>=0&&manual.branches[ids.indexOf(id)]!==branch&&
+    !across.has(id)&&!(tracing&&(id===lit||adjacent.has(id)));
+  const allowed=manual?new Set(ids.filter(id=>id!==CONCEPT&&!subdued(id))):undefined;
+  const shown=near?[]:captions(points,model,world,lit,select,w,h,camera,globe,matches,adjacent,tracing,tipLeft,allowed);
   return <div className={`at-map${world?' at-world':''}${tracing?' at-tracing':''}`} ref={root}>
     <svg viewBox={`0 0 ${w} ${h}`} aria-label={world?'全局题簇图':near?'近邻关系图':'题簇成员图'} tabIndex={0}
       onPointerDown={e=>{
@@ -276,7 +292,9 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           <path d={grid(project)} fill="none" strokeDasharray="1 5" strokeLinecap="round" strokeOpacity=".29"/>
         </g>}
         {world&&!globe&&<rect x={-w/2} y={-h/2} width={w} height={h} fill="url(#at-mask)" pointerEvents="none"/>}
-        {near?<NearLinks points={points} edges={edges} model={model} marks={marks} lit={lit}
+        {manual?<ManualLinks view={manual} points={points} model={model} group={group} lit={lit} branch={branch}
+          expanded={expanded} radius={globe?radius:0} tracing={tracing} onPair={(a,b)=>{if(!moved.current)onPair(a,b);}}/>:
+        near?<NearLinks points={points} edges={edges} model={model} marks={marks} lit={lit}
           active={active} secondary={secondary} wire={dragging?undefined:wire} onWire={setWire}
           onPair={(a,b)=>{if(!moved.current)onPair(a,b);}}/>:edges.map(([a,b,s],i)=>{
           const p=points[a],q=points[b];
@@ -288,18 +306,20 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           const thematic=soft&&(model.topics.has(p.id)||model.topics.has(q.id));
           const weight=clamp((s-240)/430,0,1);
           const topic=world&&(p.id<0||q.id<0);
-          const weak=world&&(topic?references||s<370:s<(references?2:3));
+          const projected=world&&!references&&i>=model.ties.length&&i<model.ties.length+projections;
+          const shared=world&&!references&&!topic&&!projected&&(model.groups[a].card||model.groups[b].card);
+          const weak=world&&!projected&&(topic?references||s<370:s<(shared||references?2:3));
           if(weak&&!hot)return null;
           const direct=world&&references&&!topic;
           const bend=direct?.23:topic?.18:world?(a%2?1:-1)*(.155+.048*(i%3)):.055;
           const path=!world&&!globe?groupPath(points,a,b):arc(p,q,globe?radius:0,bend);
           if(!path)return null;
           const cross=world&&!topic&&model.groups[p.id].region!==model.groups[q.id].region;
-          const color=direct?'var(--at-ref)':topic||thematic?'var(--at-topic)':hot?'var(--at-link)':
+          const color=projected?'var(--at-link)':shared?'var(--manual-ring)':direct?'var(--at-ref)':topic||thematic?'var(--at-topic)':hot?'var(--at-link)':
             !world&&soft?'var(--near-spoke)':world&&!cross?regionColor(model.groups[p.id].region):'var(--at-edge)';
           const emphasis=hot&&(direct||!weak||tracing);
-          const strength=hot?(emphasis?.94:.42):tracing?.045:direct?.48:topic?.3:world?Math.min(.52,.22+s*.025):soft?.52:.28+.42*weight;
-          const width=world?(emphasis?topic?1.55:1.9:weak?.9:topic?1:Math.min(2.6,Math.sqrt(s)*.58)):
+          const strength=!hot&&(projected||shared)?tracing?.035:projected?.23:.28:hot?(emphasis?.94:.42):tracing?.045:direct?.48:topic?.3:world?Math.min(.52,.22+s*.025):soft?.52:.28+.42*weight;
+          const width=projected?hot?2:1.15:world?(emphasis?topic?1.55:1.9:weak?.9:topic?1:Math.min(2.6,Math.sqrt(s)*.58)):
             (soft?1.35:.9+1.85*weight)+(hot?.85:0);
           return <g key={i} fill="none" opacity={strength*fade(depth/.44)} className="at-edge"
             data-from={a} data-to={b} data-bend={bend} pointerEvents={world?'none':undefined}
@@ -308,14 +328,14 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
               <path d={path} stroke="var(--at-field)" strokeWidth={width+4} opacity=".72"/>
               <path d={path} stroke={color} strokeWidth={width+3} opacity=".18"/>
             </>}
-            {emphasis&&world&&!direct&&!topic&&<linearGradient id={'at-arc-'+i} gradientUnits="userSpaceOnUse"
+            {emphasis&&world&&!direct&&!topic&&!projected&&!shared&&<linearGradient id={'at-arc-'+i} gradientUnits="userSpaceOnUse"
               x1={p.x} y1={p.y} x2={q.x} y2={q.y}>
               <stop stopColor={regionColor(model.groups[p.id].region)}/>
               <stop offset=".45" stopColor="var(--at-link)"/>
               <stop offset="1" stopColor={regionColor(model.groups[q.id].region)}/>
             </linearGradient>}
-            <path d={path} stroke={emphasis&&world&&!direct&&!topic?`url(#at-arc-${i})`:color} markerEnd={direct?'url(#at-arrow)':undefined}
-              strokeDasharray={topic||soft?'4 4':weak&&!direct?'1 3.5':undefined} strokeLinecap="round"
+            <path d={path} stroke={emphasis&&world&&!direct&&!topic&&!projected&&!shared?`url(#at-arc-${i})`:color} markerEnd={direct?'url(#at-arrow)':undefined}
+              strokeDasharray={projected||topic||soft?'4 4':weak&&!direct?'1 3.5':undefined} strokeLinecap="round"
               strokeWidth={width}/>
             {!world && <path d={path} stroke="transparent" strokeWidth={10} cursor="pointer">
               <title>{model.short(p.id)} ↔ {model.short(q.id)}</title>
@@ -323,7 +343,13 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           </g>;
         })}
         {order.map(({x:px,y:py,r,id,depth,i})=>{
-          const selected=id===select, hot=id===lit, center=!world&&i===0;
+          if(manual&&id===CONCEPT)return <g key="concept" transform={`translate(${px} ${py})`} opacity={globe?fade(depth/.6):1}
+            pointerEvents={depth<=0?'none':undefined} onPointerEnter={()=>setHover(id)} onPointerLeave={()=>setHover(undefined)}>
+            <title>{model.groups[group].name} · 构型归属，不代表题对相似</title>
+            <circle r={r} fill="var(--manual-ring)" stroke="var(--at-surface)" strokeWidth={2}/>
+            <text fontSize={r*.74} fontWeight={700} y={r*.25} textAnchor="middle" fill="var(--at-surface)">构型</text>
+          </g>;
+          const selected=id===select, hot=id===lit, center=!manual&&!world&&i===0;
           const g=world&&id>=0?model.groups[id]:undefined;
           const post=world?-id-1:id;
           const topic=!g&&model.topics.get(post);
@@ -333,16 +359,18 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
           const value=data&&tone!=='base'?ink(tone,data):null;
           const multi=kind==='group'&&!extension&&!center&&model.layers.strengths[id]?.some(([j,v])=>
             j!==group&&j<model.groups.length&&v>=Math.max(110,model.layers.groups[group].core[i]*.55));
-          const color=g?regionColor(g.region):value?.color??(topic?'var(--at-topic)':center?'var(--near-spoke)':extension?'var(--at-edge)':multi?'var(--at-ref)':'var(--at-link)');
+          const boundary=manual&&model.groups[group].manual?.boundary.includes(id);
+          const localColor=manual?branchColor(manual.branches[i]):undefined;
+          const color=g?regionColor(g.region):value?.color??localColor??(topic?'var(--at-topic)':center?'var(--near-spoke)':extension?'var(--at-edge)':multi?'var(--at-ref)':'var(--at-link)');
           const activate=()=>g?onGroup(id):onPost(post);
           const below=r<16||!!topic;
-          const textSize=below?clamp(11/z,6,14):clamp(r*1.7/label.length,8,14);
+          const textSize=below?clamp(11/z,6,14):clamp(r*(manual?2.2:1.7)/label.length,8,14);
           const endpoint=near&&wire!==undefined&&edges[wire]?.slice(0,2).includes(i);
-          const tip=g?(g.card?'人工簇 · ':'')+model.groupName(id)+' · '+g.members.length+' 帖':(topic?topic.name:model.catalog[post][2])+
+          const tip=g?(g.card?'人工簇 · ':'')+model.groupName(id)+' · '+g.members.length+' 帖':(manual?role(model.groups[group],id)+' · ':'')+(topic?topic.name:model.catalog[post][2])+
             (data&&tone!=='base'?' · '+display(tone,reading(data,tone)):'');
           const neighbor=adjacent.has(id);
-          const muted=matches&&!matches.has(id);
-          const alpha=muted?.14:tracing&&!hot&&!neighbor?.18:g&&!hot&&!neighbor?Math.min(1,.63+r*.029):1;
+          const muted=subdued(id)||matches&&!matches.has(id);
+          const alpha=muted?.14:across.has(id)?.58:tracing&&!hot&&!neighbor?.18:g&&!hot&&!neighbor?Math.min(1,.63+r*.029):1;
           const rim=hot||selected||neighbor;
           const rimColor=selected?'var(--at-selection)':hot?'var(--at-link)':color;
           return <g key={id} transform={`translate(${px} ${py})`}
@@ -357,6 +385,8 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
             {near?<NearGlyph r={r} center={center} label={label} score={scores?.get(id)} tags={marks?.get(id)}
               lit={!!endpoint||hot&&!center||secondary===id&&!center} selected={selected} topic={!!topic} tint={value}/>:<>
             <g pointerEvents="none" color={color}>
+              {manual&&<circle r={r+2.6} fill="none" stroke={boundary?'var(--at-topic)':extension?'var(--at-link)':'var(--manual-ring)'}
+                strokeWidth={1.2} strokeDasharray={extension?'3 3':undefined} opacity=".82"/>}
               {world&&rim&&<circle r={r*(hot?2.85:1.8)} fill="url(#at-flare)" opacity={hot?1:.43}/>}
               {g?<g transform={`scale(${r})`}>
                 <circle r={tone==='base'?2.24:1.45} fill={`url(#at-haze${g.region})`} opacity={tone==='base'?'var(--at-mist)':.28}/>
@@ -367,15 +397,15 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
               </g>:topic?<TopicDiamond r={r} color={color} active={hot||selected}/>:<>
                 {(hot||center||neighbor)&&<circle r={r*1.85} fill="url(#at-flare)" opacity={hot?.68:.32}/>}
                 <circle r={r} fill={center?'url(#at-near-core)':'var(--at-surface)'}/>
-                <circle r={r} fill={color} fillOpacity={center?0:extension?.1:below?value?.opacity??.85:.17}
-                  stroke={color} strokeOpacity={value?.opacity??1} strokeDasharray={extension?'3 3':undefined}
+                <circle r={r} fill={color} fillOpacity={center?0:extension?manual?.26:.1:below?value?.opacity??.85:.17}
+                  stroke={color} strokeOpacity={value?.opacity??1} strokeDasharray={extension&&!manual?'3 3':undefined}
                   strokeWidth={value?2.4:1.5}/>
                 {!center&&!extension&&<circle r={r} fill="url(#at-sheen)" opacity=".68"/>}
               </>}
               {world&&!topic&&rim&&<circle r={r+(selected||hot?4:2.4)} stroke={rimColor} fill="none"
                 strokeWidth={hot?2:1.1} opacity={hot?1:neighbor?.67:.9}/>}
               {world&&!topic&&hot&&<circle r={r+7} stroke={rimColor} strokeOpacity=".36" fill="none" strokeWidth="1"/>}
-              {!world&&!topic&&(selected||hot||secondary===id||neighbor)&&<circle r={r+(neighbor?2.5:4)} stroke={selected?'var(--at-selection)':color} fill="none" strokeWidth={neighbor?1:2} opacity={neighbor?.65:1}/>}
+              {!world&&!topic&&(selected||hot||secondary===id||neighbor&&!manual)&&<circle r={r+(neighbor?2.5:4)} stroke={selected?'var(--at-selection)':color} fill="none" strokeWidth={neighbor?1:2} opacity={neighbor?.65:1}/>}
             </g>
             {!world&&depth>=0&&!below&&<text textAnchor="middle" y={textSize*.34}
               fontSize={textSize} fontWeight={center||hot?800:600} fill={center&&!below?'white':'var(--ink)'}
@@ -387,18 +417,18 @@ export function MapView({model,scene,tone,globe,references,matches,kind,ids,edge
       </g>
       {shown.map(({id,x,y,name,size,focus,topic,depth})=>
         <text key={`${scene}-${globe}-${drifting}-${id}`} data-node-id={id} data-caption={world?ids.indexOf(id):undefined} x={x} y={y+size*.34} fontSize={size} fontWeight={focus?800:650}
-          opacity={(globe?fade(depth/(focus?.23:.5)):1)*(tracing&&id!==lit&&!adjacent.has(id)?.14:1)}
+          opacity={(globe?fade(depth/(focus?.23:.5)):1)*(across.has(id)?.72:tracing&&id!==lit&&!adjacent.has(id)?.14:1)}
           onClick={()=>{if(!moved.current)world&&id>=0?onGroup(id):onPost(world?-id-1:id);}}
           cursor="pointer" textAnchor="middle" className="at-world-label" stroke="var(--at-field)"
           fill={focus?'var(--accent)':topic?'var(--at-topic-text)':size>=13?'var(--ink)':'var(--at-caption)'} strokeWidth={4}
           strokeLinejoin="round" paintOrder="stroke">{name}</text>)}
     </svg>
-    {point&&point.id!==select&&point.depth>=0&&!dragging&&<div className="at-tip"
-      style={world?{left:tipLeft,top:86}:{left:clamp(w/2+point.x*z+x,110,w-110),top:clamp(h/2+point.y*z+y-point.r*z-12,74,h-16)}}>
+    {point&&(!manual||point.id!==CONCEPT)&&point.id!==select&&point.depth>=0&&!dragging&&<div className="at-tip"
+      style={world||manual?{left:tipLeft,top:86}:{left:clamp(w/2+point.x*z+x,110,w-110),top:clamp(h/2+point.y*z+y-point.r*z-12,74,h-16)}}>
       {hoverGroup?<><strong>{model.groupName(point.id)}</strong>
         <span>{hoverGroup.members.length} 帖 · {hoverGroup.lines.length} 条边 · 代表帖 {model.short(hoverGroup.members[0])}</span></>:
         info&&<><strong>{model.topics.get(postId)?.name??model.catalog[postId][2]}</strong>
-          <span>{tone==='base'?'术语层次 '+display('level',info[0])+' · 被引 '+info[4]+' 帖':tones[tone]+' '+display(tone,reading(info,tone))}</span></>}
+          <span>{manual?role(model.groups[group],postId)+' · '+(model.groups[group].manual?.branches[branchOf(model.groups[group].manual!,postId)]?.name??'未分组'):tone==='base'?'术语层次 '+display('level',info[0])+' · 被引 '+info[4]+' 帖':tones[tone]+' '+display(tone,reading(info,tone))}</span></>}
     </div>}
     {drifting&&<button className="at-drift" aria-label={still?'继续漂移':'暂停漂移'} title={still?'继续漂移':'暂停漂移'}
       onClick={()=>setStill(!still)}><span aria-hidden="true">{still?'▶':'Ⅱ'}</span></button>}

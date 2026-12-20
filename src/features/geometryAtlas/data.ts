@@ -1,3 +1,4 @@
+import type { ManualLayer } from './manual.ts';
 import type { Media } from './imageSources.ts';
 import { emptyLayers, type Layers } from './layers.ts';
 import { fetchGeometryTiebaOcr, fetchGeometryTiebaPosts, normalizeGeometryTiebaImagePath } from '../../services/geometryTiebaService.ts';
@@ -7,7 +8,7 @@ export type Edge = [number, number, number];
 export type Mode = 'mix' | 'geo' | 'guided';
 export type Kind = 'world' | 'group' | 'near';
 export interface Group {
-  card?:string; grades?:string[];
+  card?:string; manual?:ManualLayer; grades?:string[];
   name: string; region: number; point: Point; members: number[];
   xy: Point[]; lines: Edge[]; terms: [string, number][];
 }
@@ -100,8 +101,10 @@ export type Model = ReturnType<typeof createModel>;
 async function init() {
   const manifest = await request<Manifest>('manifest.json');
   if (![1,2].includes(manifest.schema)) throw Error('请刷新以使用新版题图');
-  const [graph,layers]=await Promise.all([request<Graph>('graph.json',manifest),
-    manifest.schema===2 ? request<Layers>('layers.json',manifest) : undefined]);
+  const [graph,layers,manual]=await Promise.all([request<Graph>('graph.json',manifest),
+    manifest.schema===2 ? request<Layers>('layers.json',manifest) : undefined,
+    manifest.files['manual.json'] ? request<Record<string,ManualLayer>>('manual.json',manifest) : undefined]);
+  if(manual)for(const g of graph.groups)if(g.card)g.manual=manual[g.card];
   return createModel(graph,manifest,layers);
 }
 let graphPromise: ReturnType<typeof init> | undefined;

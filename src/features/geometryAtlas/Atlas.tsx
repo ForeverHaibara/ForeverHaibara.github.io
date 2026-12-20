@@ -1,3 +1,4 @@
+import { branchColor, branchOf, manualGraph, projectedLinks, role } from './manual.ts';
 import { createPortal } from 'react-dom';
 import { useLayoutEffect } from 'react';
 import { type Edge } from './data.ts';
@@ -249,11 +250,18 @@ function Explorer({model:m}:{model:Model}) {
   const activeGroup=m.membership.get(selected);
   const scene=world?'world':near?'post'+center:'cluster'+group;
   const shared=compared?m.catalog[selected][3].filter(k=>m.catalog[other][3].includes(k)):[];
+  const manual=!world&&!near?g.manual:undefined;
+  const cutoff=Math.min(1000,Math.max(420,Number(params.get('guess'))||420));
+  const expanded=params.get('weak')==='on';
+  const requestedBranch=Number(params.get('branch')??-1);
+  const view=useMemo(()=>manual?manualGraph(g,manual,cutoff):undefined,[manual,g,cutoff]);
+  const projections=useMemo(()=>projectedLinks(m),[m]);
   const {ids,edges}=useMemo(()=>{
+    if(view)return view;
     if(near)return {ids:[center,...(local?.ids??[])],edges:local?.edges??[]};
     if(world){
       const ids=m.groups.map((_,i)=>i);
-      const edges:Edge[]=references?m.layers.refs.map(([a,b,pairs])=>[a,b,pairs.length]):[...m.ties];
+      const edges:Edge[]=references?m.layers.refs.map(([a,b,pairs])=>[a,b,pairs.length]):[...m.ties,...projections];
       if(hubs)for(const t of m.layers.topics){
         if(!t.links.length)continue;
         const i=ids.push(-1-t.id)-1;
@@ -278,10 +286,13 @@ function Explorer({model:m}:{model:Model}) {
       }
     }
     return {ids,edges};
-  },[m,world,near,center,g,local,hubs,references,stats,threshold,focus]);
-  const matches=words.length&&!near?new Set(g.members.filter(n=>words.every(k=>m.catalog[n][3].some(i=>m.terms[i]===k)))):undefined;
+  },[m,world,near,center,g,local,hubs,references,stats,threshold,focus,view,projections]);
+  const counts=manual?.branches.map(b=>b.members.filter(n=>ids.includes(n)).length);
+  const branch=counts?.[requestedBranch]?requestedBranch:-1;
+  const visiblePosts=view?ids.filter((id,i)=>id>=0&&(branch<0||view.branches[i]===branch)):g.members;
+  const matches=words.length&&!near?new Set(visiblePosts.filter(n=>words.every(k=>m.catalog[n][3].some(i=>m.terms[i]===k)))):undefined;
   const error=centerData.error||current.error;
-  const list=matches?[...matches]:world?g.members.slice(0,8):near?ids.slice(1):g.members;
+  const list=matches?[...matches]:world?g.members.slice(0,8):near?ids.slice(1):visiblePosts;
 
   // Keep the same mounted tree, but escape GeometryLayout's transformed ancestor when expanded.
   useLayoutEffect(()=>{
@@ -309,6 +320,7 @@ function Explorer({model:m}:{model:Model}) {
   const to=(view:Kind,n:number,target?:number)=>{
     const context=target===undefined?g:m.groups[target];
     const p=new URLSearchParams(params);
+    p.delete('branch');
     if(context.card&&context.members.includes(n))p.set('card',context.card);
     else p.delete('card');
     p.set('view',view);p.set('tid',tid(n));p.delete('focus');p.delete('other');
@@ -317,6 +329,7 @@ function Explorer({model:m}:{model:Model}) {
   const preview=(n:number,b=center)=>{
     if(world&&!m.topics.has(n)){to('group',n);return;}
     const p=new URLSearchParams(params);
+    if(manual&&branch>=0&&!manual.branches[branch].members.includes(n))p.delete('branch');
     p.set('focus',tid(n));p.set('other',tid(b));
     setParams(p,{replace:true,state:location.state});
     if(window.matchMedia('(max-width:820px)').matches)setSheet(true);
@@ -330,6 +343,12 @@ function Explorer({model:m}:{model:Model}) {
   const layer=(key:string,value:string)=>{
     const p=new URLSearchParams(params);
     p.set(key,value);
+    if(key==='guess'&&manual){
+      const hidden=(n:number)=>manual.candidates.some(([id,v])=>id===n&&v<Number(value));
+      if(hidden(selected)||hidden(other)){p.delete('focus');p.delete('other');}
+      if(pin!==undefined&&hidden(pin))setPin(undefined);
+      if(manual.branches[branch]?.members.every(hidden))p.delete('branch');
+    }
     if(['mode','n','labels'].includes(key)||(key==='topics'&&value==='off'&&topic)){p.delete('focus');p.delete('other');}
     setParams(p,{replace:true,state:location.state});
   };
@@ -392,11 +411,23 @@ function Explorer({model:m}:{model:Model}) {
         </div>
         {m.hasLayers&&<div className="at-controls">
           <select aria-label="地图着色" value={tone} onChange={e=>layer('tone',e.target.value)}>
-            {Object.entries(tones).map(([k,label])=><option key={k} value={k}>{k==='base'&&!world?(near?'相似度':'节点类型'):label}</option>)}
+            {Object.entries(tones).map(([k,label])=><option key={k} value={k}>{k==='base'&&!world?(near?'相似度':manual?'子组着色':'节点类型'):label}</option>)}
           </select>
           {world&&<select aria-label="全局连线" value={references?'refs':'similar'} onChange={e=>layer('links',e.target.value)}>
             <option value="similar">相似连线</option><option value="refs">回帖引用</option>
           </select>}
+          {manual&&view&&<>
+            {!!manual.candidates.length&&<label className="at-cut">推测 ≥ {(cutoff/1000).toFixed(2)} · {view.candidates.length} 帖
+              <input aria-label="推测下限" type="range" min="420" max="1000" step="10" value={cutoff}
+                onChange={e=>layer('guess',e.target.value)}/>
+            </label>}
+            {!!manual.branches.length&&<select className="at-branch" aria-label="突出候选子组" value={branch}
+              onChange={e=>layer('branch',e.target.value)}>
+              <option value="-1">全部子组 · {manual.branches.length}</option>
+              {manual.branches.map((b,i)=><option key={i} value={i} disabled={!counts?.[i]}>{i+1} · {b.name} ({counts?.[i]})</option>)}
+            </select>}
+            {view.kinds.includes('weak')&&<button aria-pressed={expanded} onClick={()=>layer('weak',expanded?'off':'on')}>全部近邻线</button>}
+          </>}
           {!world&&!near&&!g.card&&<label className="at-cut">延伸 ≥ {(threshold/1000).toFixed(2)}
             <input type="range" min="50" max="700" step="25" value={threshold}
               onChange={e=>layer('cut',e.target.value)} /></label>}
@@ -407,16 +438,21 @@ function Explorer({model:m}:{model:Model}) {
           </div>}
           {near&&<span className="at-note">选中邻题后可固定对照</span>}
         </div>}
-        <MapView model={m} scene={scene} kind={kind} ids={ids} edges={edges}
+        <MapView manual={view} branch={branch} expanded={expanded} projections={references?0:projections.length} model={m} scene={scene} kind={kind} ids={ids} edges={edges}
           tone={tone} references={references} globe={globe} matches={world?undefined:matches}
           group={group??0} active={world&&topic&&focus!==undefined?-1-selected:selected} secondary={compared?other:undefined} marks={near&&marked?local?.labels:undefined} scores={near?local?.scores:undefined}
           onPost={n=>preview(n)} onPair={(a,b)=>{setPin(undefined);preview(b,a);}}
           onGroup={i=>i===group?openGroup(i):to('world',m.groups[i].members[0],i)}/>
-        {near&&tone==='base'?<div className="at-sim-scale">相似度　低 <i/> 高　·　灰色为未评分</div>:<Legend tone={tone}/>}
+        {manual&&view&&tone==='base'?<div className="at-branch-key">
+          {manual.branches.map((b,i)=><button key={i} disabled={!counts?.[i]} title={b.name} aria-label={`子组 ${i+1} ${b.name}`} aria-pressed={branch===i}
+            onClick={()=>layer('branch',String(branch===i?-1:i))}><i style={{background:branchColor(i)}}/>{i+1}</button>)}
+          {branch>=0?<span>{manual.branches[branch].name} · {counts?.[branch]} 帖</span>:
+          <span>{g.members.length} 核心及入口 · {view.candidates.length} 推测{manual.boundary.length?' · '+manual.boundary.length+' 边界例':''}</span>}
+        </div>:near&&tone==='base'?<div className="at-sim-scale">相似度　低 <i/> 高　·　灰色为未评分</div>:<Legend tone={tone}/>}
         <div className="at-foot">{globe?'拖动旋转，选择定位可将当前节点转到正面。':world?
-          (references?'箭头指向被提及的题簇。选中题簇显示较弱的引用。':'紫环为人工簇，按共同成员连线。再次点选题簇可展开。')+(hubs?' 菱形为专题帖。':''):
+          (references?'箭头指向被提及的题簇。选中题簇显示较弱的引用。':'紫环为人工簇，紫线表示共同成员，青色虚线表示推测归属。')+(hubs?' 菱形为专题帖。':''):
           near&&ids.length===1?(detail?'当前没有邻题，可换一种排序或搜索其他帖子。':'正在加载邻题…'):
-          near?'中心连线越粗越相似，青色点线连接邻题，橙色虚线表示关联。点击连线对照两题。':g.card?'人工簇按标注归属收录。连线表示近邻或构型联系，未连线的题目也可点选查看。':tone!=='base'?'虚圈为延伸帖，菱形为专题帖。点连线对照。':'蓝色为代表帖，紫色为跨簇帖，虚圈为延伸帖，菱形为专题帖。点连线对照。'}</div>
+          near?'中心连线越粗越相似，青色点线连接邻题，橙色虚线表示关联。点击连线对照两题。':manual?'紫环为核心及入口，青色虚环为推测。构型线表示归属，蓝线跨子组。'+(manual.rated.length?'金线为高分题对。':'')+(manual.boundary.length?'橙色虚环为边界例。':''):g.card?'人工簇按标注归属收录。连线表示近邻或构型联系，未连线的题目也可点选查看。':tone!=='base'?'虚圈为延伸帖，菱形为专题帖。点连线对照。':'蓝色为代表帖，紫色为跨簇帖，虚圈为延伸帖，菱形为专题帖。点连线对照。'}</div>
       </div>
       <aside className="at-side" ref={panel} aria-label="帖子详情">
         <button className="at-handle" aria-expanded={sheet} onClick={()=>setSheet(!sheet)}>{sheet?'收起详情 ↓':'展开详情 ↑'}</button>
@@ -428,6 +464,8 @@ function Explorer({model:m}:{model:Model}) {
           {compared&&<button onClick={()=>{setPairOpen(true);dialog.current?.showModal();}}>对照</button>}
         </nav>
         <div className="at-kicker">{topic?'◇ 专题帖 · '+topic.name:world?g.name+' · 代表帖':compared?'选中帖 · 对照 '+m.short(other):near?'中心帖':'簇内帖子'}</div>
+        {manual&&ids.includes(selected)&&<p className="at-note">{role(g,selected)}
+          {branchOf(manual,selected)>=0?' · 子组 '+(branchOf(manual,selected)+1)+' · '+manual.branches[branchOf(manual,selected)].name:' · 未分组'}</p>}
         <Document key={selected} model={m} n={selected} detail={current.value}/>
         {error && <p role="alert">{error} <button onClick={()=>setRetry(i=>i+1)}>重试</button></p>}
         <div className="at-row at-actions">
@@ -460,10 +498,10 @@ function Explorer({model:m}:{model:Model}) {
             {m.catalog[n][2]}<small>{labels.join('、')}</small></button>)}
         </details>:null}
         {matches&&<h3>术语交集 · {matches.size} 帖</h3>}
-        {!!list.length&&(!world||!topic||!!g.card)&&<><h3>{world?'题簇成员':near?'邻题列表':matches?'命中成员':'全部成员'}</h3>
+        {!!list.length&&(!world||!topic||!!g.card)&&<><h3>{world?'题簇成员':near?'邻题列表':matches?'命中成员':manual&&branch>=0?manual.branches[branch].name:manual?'核心及外沿':'全部成员'}</h3>
           <div className="at-list">{list.map(n=><button key={n} aria-pressed={n===selected} onClick={()=>choose(n)}>
             <span>{m.catalog[n][2]}</span>
-            <small>{near && marked && related.has(n)?related.get(n)?.join('、'):near?((local?.scores.get(n)??0)/1000).toFixed(2):g.card?g.grades?.[g.members.indexOf(n)]?.replace(/^([34])$/,'$1 分'):m.short(n)}</small>
+            <small>{near && marked && related.has(n)?related.get(n)?.join('、'):near?((local?.scores.get(n)??0)/1000).toFixed(2):manual?role(g,n):g.card?g.grades?.[g.members.indexOf(n)]?.replace(/^([34])$/,'$1 分'):m.short(n)}</small>
           </button>)}</div></>}
       </aside>
     </div>
