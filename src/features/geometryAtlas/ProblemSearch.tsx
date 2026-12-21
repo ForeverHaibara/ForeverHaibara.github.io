@@ -53,8 +53,7 @@ function Result({hit,rank,manifest}:{hit:Hit;rank:number;manifest:Manifest}) {
     <div className="ps-copy">
       <div className="ps-row"><span className="ps-rank">{String(rank).padStart(2,'0')}</span>
         <h3>{/^\d+$/.test(p.title)?'Problem '+p.title:p.title || p.tid}</h3><small>Score {score.toFixed(3)}</small></div>
-      {p.book.map((line,i)=><div key={i} className="ps-book">
-        <small>《平几晚宴》 #{p.refs[i][0]} · p. {p.refs[i][1]}</small><p>{line}</p></div>)}
+      {p.book.map((line,i)=><div key={i} className="ps-book"><p>{line}</p></div>)}
       {p.summary && p.summary!==p.title && <p>{p.summary}</p>}
       {!!p.ocr.length && <details open={!p.book.length&&!p.summary}>
         <summary>Image transcript</summary>{p.ocr.map((line,i)=><p key={i}>{line}</p>)}</details>}
@@ -149,6 +148,5 @@ export default function ProblemSearch(){
     <div role="status">{error || (hits && (hits.length ? hits.length+' top matches' :
       'No close matches. Add a distinctive condition or try Image only for looser visual matches.'))}</div>
     {model&&hits?.map((hit,i)=><Result key={hit.post.tid} hit={hit} rank={i+1} manifest={model.manifest}/>)}
-    <footer>Statements from 《平几晚宴》 are used with the author’s permission. Check formulas against the original post.</footer>
   </div>;
 }

@@ -1,5 +1,5 @@
 .ps *{box-sizing:border-box;min-width:0}
-.ps{max-width:1080px;margin:auto;color:#334155;line-height:1.6;font-size:15px}
+.ps{width:100%;color:#334155;line-height:1.6;font-size:15px}
 .ps section,.ps article{padding:clamp(18px,3vw,34px);border-radius:26px;border:1px solid #ffffffcf;background:#ffffffdb;box-shadow:0 16px 42px #64748b14}
 .ps section{background:linear-gradient(125deg,#ffffffed,#eff8ffed)}
 .ps h1,.ps h3{font-weight:700;color:#152d49;line-height:1.25}

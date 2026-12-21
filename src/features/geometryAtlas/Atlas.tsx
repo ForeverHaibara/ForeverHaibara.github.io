@@ -109,8 +109,8 @@ function Document({model,n,detail}:{model:Model;n:number;detail?:Detail}) {
     <div className="at-meta">{post ? (post.author || '作者未记录')+' · '+post.createTime :
       error ? '原帖资料暂不可用' : '正在读取原帖资料…'}</div>
     {text && <p className="at-summary">{text}</p>}
-    {detail?.book?.map(([serial,page,statement])=>
-      <p className="at-summary" key={serial}><b>《平几晚宴》第{serial}题 · 第{page}页</b> {statement}</p>)}
+    {detail?.book?.map(([serial,,statement])=>
+      <p className="at-summary" key={serial}>{statement}</p>)}
     {recognition && useText && <p className="at-summary"><b>图片识别</b> {recognition}</p>}
     {detail && detail.media.length>0 && <div className="at-photo">
       {url&&loaded!==url&&<a className="at-missing" target="_blank" rel="noreferrer"
@@ -517,7 +517,7 @@ function Explorer({model:m}:{model:Model}) {
       <p>菱形标记专题帖，未定位的专题仍可通过搜索框中的专题帖筛选找到。回帖引用按帖子对去重。术语层次描述题面用词，不等同于题目难度。</p>
       <p>每个节点以帖子为单位。全局点群大小表示题簇规模，图中距离只用于排布。未入簇的帖子仍可通过题号或标题查找。</p>
       <p>标注增强依据人工构型评级和题对判断调整综合排序。簇内评分表示构型归属，和两题的相似度含义不同。综合近邻结合文字、术语与构型。构型优先更看重术语、标号与结构。分数用于排序，不代表概率。标注和回帖关联可单独叠加，同图不一定同题。</p>
-      <p>标题、作者与摘要来自纯几何吧帖子，图片直接从贴吧加载。识别文字可能有误，请以原帖为准。《平几晚宴》题面经作者授权使用，公式转录可能有误。感谢 39532346djc 提供的几何整理资料和各位发帖者。</p>
+      <p>标题、作者与摘要来自纯几何吧帖子，图片直接从贴吧加载。识别文字可能有误，请以原帖为准。感谢 39532346djc、石头 提供的几何整理资料和各位发帖者。</p>
     </details>
   </section>,host)}</div>;
 }
