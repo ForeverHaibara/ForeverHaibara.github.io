@@ -1,8 +1,8 @@
 import type { Model } from './data.ts';
 
-// Anchors, spans and tilt of the seven connected regions. Preserve the relative
+// Anchors, spans and tilt of the main connected regions. Preserve the relative
 // coordinates within each region, leaving channels between the dense cores.
-const regions = [
+const presets = [
   [.36,.265,.173,.192,-.40],
   [.565,.555,.155,.189,.28],
   [.68,.208,.146,.143,-.22],
@@ -10,10 +10,23 @@ const regions = [
   [.875,.465,.102,.187,.02],
   [.133,.454,.092,.204,.32],
   [.295,.748,.156,.170,-.21],
+  [.515,.835,.092,.103,.18],
 ];
+
+// Community detection can add regions with every snapshot. Keep their local
+// coordinates together by assigning one deterministic anchor per new region.
+function regionPlacement(id:number){
+  if(presets[id])return presets[id];
+  const angle=(id-presets.length)*2.4;
+  return [.5+.37*Math.cos(angle),.5+.37*Math.sin(angle),.088,.096,angle];
+}
 
 export function worldLayout(model:Model,ids:number[],w:number,h:number){
   const scale=Math.min(1.55,Math.sqrt(w*h/520000));
+  const regions=new Map<number,number[]>();
+  for(const {region} of model.groups){
+    if(region>=0&&!regions.has(region))regions.set(region,regionPlacement(region));
+  }
   let isolated=0;
   const groups=model.groups.map((g,id)=>{
     const r=Math.max(g.card?6:2.1,1.13*g.members.length**.708*scale);
@@ -22,7 +35,7 @@ export function worldLayout(model:Model,ids:number[],w:number,h:number){
       const orbit=.46+.025*Math.sin(id*11);
       return {x:w*orbit*Math.cos(angle),y:h*orbit*Math.sin(angle),r,id};
     }
-    const [cx,cy,sx,sy,tilt]=regions[g.region];
+    const [cx,cy,sx,sy,tilt]=regions.get(g.region)!;
     const [u,v]=g.point;
     const x=u*Math.cos(tilt)-v*Math.sin(tilt);
     const y=u*Math.sin(tilt)+v*Math.cos(tilt);
@@ -42,7 +55,7 @@ export function worldLayout(model:Model,ids:number[],w:number,h:number){
   const padding=points.map(p=>(2.3+1.15*Math.sin(17*p.id))*scale+.105*p.r);
   // Keep a small pocket for the title of the largest group in each region.
   // Pick its side from the available space before moving any neighboring nodes.
-  const leaders=regions.map((_,i)=>groups.filter(g=>model.groups[g.id].region===i)
+  const leaders=Array.from(regions.keys(),i=>groups.filter(g=>model.groups[g.id].region===i)
     .sort((a,b)=>b.r-a.r)[0]).filter(Boolean);
   const slots=leaders.map(({id,x,y,r})=>{
     const rx=model.groups[id].name.length*(w<540?5.5:6.5)+4;

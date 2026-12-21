@@ -24,6 +24,11 @@ const GeometryLayout: React.FC = () => {
                 Problem Atlas
               </NavLink>
             </li>
+            <li>
+              <NavLink to="/geometry/similar" className={navLinkClasses}>
+                Find Similar Problems
+              </NavLink>
+            </li>
           </ul>
         </nav>
         <div className="min-w-0">

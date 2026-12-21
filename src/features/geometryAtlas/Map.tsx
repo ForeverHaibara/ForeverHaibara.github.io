@@ -10,7 +10,7 @@ import { captions } from './labels.ts';
 import { worldLayout } from './worldLayout.ts';
 import { useMapDrift, useReducedMotion } from './useMapDrift.ts';
 
-const regionColor=(region:number)=>region<0?'var(--at-isolated)':`var(--at-zone-${region})`;
+const regionColor=(region:number)=>region<0?'var(--at-isolated)':`var(--at-zone-${region}, var(--at-link))`;
 type Camera = { x:number; y:number; z:number };
 const origin = {x:0,y:0,z:1};
 const clamp = (v:number,a:number,b:number) => Math.min(b,Math.max(a,v));
@@ -101,9 +101,10 @@ function clouds(m:Model,t:Tone) {
   });
 }
 
-function Lighting(){
+function Lighting({model}:{model:Model}){
+  const regions=useMemo(()=>Array.from(new Set(model.groups.map(g=>g.region))),[model]);
   return <>
-    {Array.from({length:8},(_,i)=>i-1).map(region=>
+    {regions.map(region=>
       <radialGradient key={region} id={'at-haze'+region}>
         <stop stopColor={regionColor(region)} stopOpacity=".52"/>
         <stop offset=".42" stopColor={regionColor(region)} stopOpacity=".2"/>
@@ -276,7 +277,7 @@ export function MapView({manual,branch,expanded,projections,model,scene,tone,glo
       <g key={globe?'globe':drifting?'drift':'plane'} transform={`translate(${w/2+x} ${h/2+y}) scale(${z})`}>
 
         <defs>
-          <Lighting/>
+          <Lighting model={model}/>
           <NearPaint/>
           <marker id="at-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
             <path d="M0 1L10 5 0 9 2.5 5Z" fill="var(--at-ref)"/>

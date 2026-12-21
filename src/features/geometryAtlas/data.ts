@@ -13,6 +13,7 @@ export interface Group {
   xy: Point[]; lines: Edge[]; terms: [string, number][];
 }
 export interface Detail {
+  book?: [number, number, string][];
   media: (Media | null)[];
   related: [number, string[]][];
   guided?: [number[], number[]];
@@ -24,11 +25,11 @@ export interface Graph {
   catalog: [string, number[], string, number[]][];
   terms: string[]; groups: Group[]; ties: Edge[];
 }
-interface Manifest {
+export interface Manifest {
   schema: number; version: string; buckets: number; files: Record<string,string>;
 }
 const base = '/geometry/atlas/';
-async function request<T>(name: string, m?: Manifest): Promise<T> {
+export async function request<T>(name: string, m?: Manifest): Promise<T> {
   const checksum = m?.files[name];
   const response = await fetch(base + name + (checksum ? '?v=' + checksum.slice(0,16) : ''),
     {cache: checksum ? 'default' : 'no-cache'});
