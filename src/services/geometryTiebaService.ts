@@ -1,3 +1,5 @@
+import { geometryOcrVersion } from './geometryOcrVersion.ts';
+
 export interface GeometryTiebaPost {
   tid: string;
   title: string;
@@ -26,8 +28,8 @@ const GEOMETRY_TIEBA_DATA_URLS = [
 ];
 
 const GEOMETRY_TIEBA_OCR_DATA_URLS = [
-  'https://raw.githubusercontent.com/ForeverHaibara/cjhb_data/master/cjhb_data/cjhb_data_ocr.jsonl',
-  'https://raw.giteeusercontent.com/foreverhaibara/cjhb_data/raw/master/cjhb_data/cjhb_data_ocr.jsonl',
+  'https://raw.githubusercontent.com/ForeverHaibara/cjhb_data/master/cjhb_data/cjhb_data_ocr.jsonl?v=' + geometryOcrVersion,
+  'https://raw.giteeusercontent.com/foreverhaibara/cjhb_data/raw/master/cjhb_data/cjhb_data_ocr.jsonl?v=' + geometryOcrVersion,
 ];
 
 let geometryTiebaCache: GeometryTiebaPost[] | null = null;
