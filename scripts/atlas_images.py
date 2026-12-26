@@ -61,11 +61,26 @@ def main(dump, snapshot, image_root=None, dry_run=False, force=False, legacy=Non
     cache = json.loads(mapping.read_bytes()) if mapping.exists() else {}
     current = {}
     paths = {}
-    with (dump / "assets_manifest.jsonl").open(encoding="utf8") as rows:
-        for row in map(json.loads, rows):
-            if row["status"] == "ok":
-                folder, name = Path(row["local_path"].replace(chr(92), "/")).parts[-2:]
-                paths[row["image_url"]] = dump / "images" / folder / name
+    registry = dump / "image_registry.jsonl"
+    if registry.exists():
+        with registry.open(encoding="utf8") as rows:
+            for row in map(json.loads, rows):
+                key = Path(urlsplit(row["url"]).path).stem
+                if set(row.get("aliases", [])) & (exclusions | set(overrides)):
+                    raise ValueError(f"Review publication rules for identical photo {key}")
+                path = dump / "images" / row["path"]
+                if not path.resolve().is_relative_to((dump / "images").resolve()):
+                    raise ValueError("Invalid registry path")
+                if digest(path.read_bytes()) != row["sha256"]:
+                    raise ValueError(f"Corrupt photo {key}")
+                paths[row["url"]] = path
+    else:
+        # Legacy snapshots before the first offline import.
+        with (dump / "assets_manifest.jsonl").open(encoding="utf8") as rows:
+            for row in map(json.loads, rows):
+                if row["status"] == "ok":
+                    folder, name = Path(row["local_path"].replace(chr(92), "/")).parts[-2:]
+                    paths[row["image_url"]] = dump / "images" / folder / name
     stats = dict(written=0, excluded=0, replaced=0)
     expected = set()
 
@@ -109,7 +124,7 @@ def main(dump, snapshot, image_root=None, dry_run=False, force=False, legacy=Non
             stats["excluded"] += 1
             return None
         replaced = key in overrides
-        if not replaced and "tbpicau" not in parse_qs(parsed.query):
+        if not registry.exists() and not replaced and "tbpicau" not in parse_qs(parsed.query):
             return url
         if not re.fullmatch("[0-9a-f]{40}", key):
             raise ValueError(key)
